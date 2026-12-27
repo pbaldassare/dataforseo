@@ -2,14 +2,16 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, List, Map as IconaMappa, Search } from "lucide-react";
 import { lazy, Suspense, useDeferredValue, useMemo } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { Attesa, Bottone, cx, Intestazione, Pillola, Scelte, Voto, type Tono } from "../components/ui.tsx";
+import { Attesa, Bottone, cx, Intestazione, Pillola, Scelte, Tendina, Voto, type Tono } from "../components/ui.tsx";
 import { chiama, type Attivita } from "../lib/api.ts";
-import { data as giorno, maiuscola, normalizza, numero, telefono } from "../lib/formato.ts";
+import { data as giorno, maiuscola, numero, telefono } from "../lib/formato.ts";
+import { interroga } from "../lib/interroga.ts";
 import { AREE } from "../../supabase/functions/_shared/controlli.ts";
 
 const Mappa = lazy(() => import("../components/Mappa.tsx"));
 const PER_PAGINA = 50;
 const AREE_ID = ["seo", "geo", "aeo"] as const;
+const ESEMPI = ["ristoranti a Sirmione senza sito", "hotel con email e SEO sotto 5", "dentisti con cellulare o email"];
 
 const STATI: [string, string, (a: Attivita) => unknown][] = [
   ["", "Tutte", () => true],
@@ -44,11 +46,13 @@ export default function ElencoAttivita() {
     }, { replace: true });
 
   const comune = p("comune"), settore = p("settore"), categoria = p("categoria"), ordina = p("ordina"), mappa = p("vista") === "mappa";
-  const q = useDeferredValue(normalizza(p("q").trim()));
+  const q = useDeferredValue(p("q"));
+  const comuni = useMemo(() => [...new Set((data ?? []).map((a) => a.comune))].sort(), [data]);
+  const domanda = useMemo(() => interroga(q, comuni), [q, comuni]);
   const conCellulare = p("cellulare") !== "", conEmail = p("email") !== "";
   const base = useMemo(
-    () => (data ?? []).filter((a) => (!comune || a.comune === comune) && (!settore || a.settore === settore) && (!categoria || a.categoria === categoria) && (!conCellulare || a.cellulare) && (!conEmail || a.email) && (!q || normalizza([a.nome, a.categoria, a.indirizzo, a.comune, a.sito, a.telefono, a.cellulare, a.email].join(" ")).includes(q))),
-    [data, comune, settore, categoria, conCellulare, conEmail, q],
+    () => (data ?? []).filter((a) => (!comune || a.comune === comune) && (!settore || a.settore === settore) && (!categoria || a.categoria === categoria) && (!conCellulare || a.cellulare) && (!conEmail || a.email) && domanda.prova(a)),
+    [data, comune, settore, categoria, conCellulare, conEmail, domanda],
   );
   const stato = STATI.find(([k]) => k === p("stato")) ?? STATI[0];
   const righe = useMemo(() => {
@@ -59,7 +63,7 @@ export default function ElencoAttivita() {
   }, [base, stato, ordina]);
   if (!data) return <Attesa errore={error} riprova={refetch} />;
 
-  const comuni = [...new Set(data.map((a) => a.comune))].sort(), settori = [...new Set(data.map((a) => a.settore))].sort();
+  const settori = [...new Set(data.map((a) => a.settore))].sort();
   const categorie = [...new Set(data.filter((a) => (!comune || a.comune === comune) && (!settore || a.settore === settore)).flatMap((a) => a.categoria ?? []))].sort();
   const pagine = Math.max(1, Math.ceil(righe.length / PER_PAGINA)), pagina = Math.min(pagine, Math.max(1, Number(p("pagina")) || 1));
   const visibili = righe.slice((pagina - 1) * PER_PAGINA, pagina * PER_PAGINA);
@@ -88,37 +92,34 @@ export default function ElencoAttivita() {
           </Bottone>
         }
       />
-      <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[1fr_1fr_1fr_1.4fr]">
-        <select aria-label="Comune" value={comune} onChange={(e) => imposta({ comune: e.target.value, categoria: "" })} className="campo">
-          <option value="">Tutti i comuni</option>
-          {comuni.map((c) => (
-            <option key={c}>{c}</option>
-          ))}
-        </select>
-        <select aria-label="Settore" value={settore} onChange={(e) => imposta({ settore: e.target.value, categoria: "" })} className="campo">
-          <option value="">Tutti i settori</option>
-          {settori.map((s) => (
-            <option key={s}>{s}</option>
-          ))}
-        </select>
-        <select aria-label="Categoria" value={categoria} onChange={(e) => imposta({ categoria: e.target.value })} className="campo">
-          <option value="">Tutte le categorie</option>
-          {categorie.map((c) => (
-            <option key={c} value={c}>
-              {maiuscola(c)}
-            </option>
-          ))}
-        </select>
+      <div className="relative mb-2">
+        <Search aria-hidden className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" />
+        <input type="search" aria-label="Cerca nell'elenco" aria-describedby="capito" autoComplete="off" placeholder="Scrivi che cosa cerchi…" value={p("q")} onChange={(e) => imposta({ q: e.target.value })} className="campo h-12 pl-12 text-[15px]" />
+      </div>
+      <div id="capito" aria-live="polite" className="mb-4 flex min-h-6 flex-wrap items-center gap-1.5 text-[13px] text-muted-foreground">
+        {domanda.capito.length ? (
+          <>Ho capito: {domanda.capito.map((c, i) => <Pillola key={i}>{c}</Pillola>)}</>
+        ) : (
+          <>
+            Per esempio:
+            {ESEMPI.map((e) => (
+              <button key={e} type="button" onClick={() => imposta({ q: e })} className="link">
+                {e}
+              </button>
+            )).flatMap((b, i) => (i ? [<span key={i} aria-hidden>·</span>, b] : [b]))}
+          </>
+        )}
+      </div>
+      <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <Tendina nome="Comune" tutti="Tutti i comuni" voci={comuni} valore={comune} scegli={(v) => imposta({ comune: v, categoria: "" })} />
+        <Tendina nome="Settore" tutti="Tutti i settori" voci={settori} valore={settore} scegli={(v) => imposta({ settore: v, categoria: "" })} />
+        <Tendina nome="Categoria" tutti="Tutte le categorie" voci={categorie} valore={categoria} scegli={(v) => imposta({ categoria: v })} />
         {/* Dove la tabella diventa un elenco di schede mancano le intestazioni da toccare. */}
         <select aria-label="Ordina" value={ordina} onChange={(e) => imposta({ ordina: e.target.value })} className={cx("campo", !mappa && "xl:hidden", mappa && "hidden")}>
           <option value="">Ordina per nome</option>
           <option value="-nome">Ordina per nome, dalla Z</option>
           {AREE_ID.flatMap((k) => [<option key={k} value={k}>{AREE[k].nome}, prima i più bassi</option>, <option key={"-" + k} value={"-" + k}>{AREE[k].nome}, prima i più alti</option>])}
         </select>
-        <div className="relative">
-          <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <input type="search" aria-label="Cerca nell'elenco" placeholder="Nome, via, sito, telefono o email…" value={p("q")} onChange={(e) => imposta({ q: e.target.value })} className="campo pl-9" />
-        </div>
       </div>
       <div className="mb-4 flex flex-wrap gap-x-5 gap-y-2">
         <Scelte nome="Filtra per stato" voci={STATI.map(([k, nome, filtro]) => ({ nome, n: base.filter(filtro).length, attivo: k === stato[0], scegli: () => imposta({ stato: k }) }))} />

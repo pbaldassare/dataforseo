@@ -1,9 +1,9 @@
 import { clsx, type ClassValue } from "clsx";
-import { ChevronRight, Loader2, X } from "lucide-react";
-import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { ChevronDown, ChevronRight, Loader2, X } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { twMerge } from "tailwind-merge";
-import { decimale, numero } from "../lib/formato.ts";
+import { decimale, maiuscola, normalizza, numero } from "../lib/formato.ts";
 
 export const cx = (...x: ClassValue[]) => twMerge(clsx(x));
 
@@ -35,6 +35,62 @@ export function Campo({ label, aiuto, children }: { label: string; aiuto?: React
         <p id={id + "a"} className="text-[12px] text-muted-foreground">
           {aiuto}
         </p>
+      )}
+    </div>
+  );
+}
+
+/** Menu a tendina dove si scrive per trovare la voce. La prima riga, «tutti», toglie la scelta. */
+export function Tendina({ nome, tutti, voci, valore, scegli }: { nome: string; tutti: string; voci: string[]; valore: string; scegli: (v: string) => void }) {
+  const id = useId(), lista = useRef<HTMLUListElement>(null);
+  const [testo, setTesto] = useState<string | null>(null); // null = chiusa
+  const [attiva, setAttiva] = useState(0);
+  const aperta = testo != null, q = normalizza(testo?.trim() ?? "");
+  const trovate = q ? voci.filter((v) => normalizza(v).includes(q)) : ["", ...voci];
+  useEffect(() => void lista.current?.children[attiva]?.scrollIntoView({ block: "nearest" }), [attiva, aperta]);
+
+  function apri() {
+    setTesto("");
+    setAttiva(voci.indexOf(valore) + 1);
+  }
+  function prendi(v: string) {
+    setTesto(null);
+    if (v !== valore) scegli(v);
+  }
+  function tasto(e: KeyboardEvent) {
+    const passo = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (passo) {
+      e.preventDefault();
+      if (aperta) setAttiva(Math.max(0, Math.min(trovate.length - 1, attiva + passo)));
+      else apri();
+    } else if (e.key === "Enter" && aperta) {
+      e.preventDefault();
+      if (attiva in trovate) prendi(trovate[attiva]);
+    } else if (e.key === "Escape") setTesto(null);
+  }
+
+  return (
+    <div className="relative">
+      <input
+        role="combobox" aria-label={nome} aria-expanded={aperta} aria-controls={id} aria-autocomplete="list" aria-activedescendant={aperta && attiva in trovate ? id + attiva : undefined} autoComplete="off"
+        value={testo ?? maiuscola(valore)} placeholder={valore ? maiuscola(valore) : tutti}
+        onClick={() => !aperta && apri()} onFocus={(e) => e.target.select()} onBlur={() => setTesto(null)} onKeyDown={tasto}
+        onChange={(e) => { setTesto(e.target.value); setAttiva(0); }}
+        className={cx("campo truncate pr-9", !valore && !aperta && "placeholder:text-foreground")}
+      />
+      <ChevronDown aria-hidden className="pointer-events-none absolute right-3 top-3 h-4 w-4 text-muted-foreground" />
+      {aperta && (
+        <div className="absolute inset-x-0 top-full z-10 mt-1 overflow-hidden rounded-lg border bg-card shadow-lg">
+          <ul ref={lista} id={id} role="listbox" aria-label={nome} className="max-h-72 overflow-y-auto overscroll-contain py-1">
+            {trovate.map((v, i) => (
+              // mousedown toglierebbe il fuoco al campo e chiuderebbe l'elenco prima del clic
+              <li key={v} id={id + i} role="option" aria-selected={v === valore} onMouseDown={(e) => e.preventDefault()} onMouseMove={() => i !== attiva && setAttiva(i)} onClick={() => prendi(v)} className={cx("cursor-pointer px-3 py-2", i === attiva && "bg-muted", v === valore && "font-semibold")}>
+                {v ? maiuscola(v) : tutti}
+              </li>
+            ))}
+          </ul>
+          {!trovate.length && <p role="status" className="px-3 pb-3 pt-2 text-muted-foreground">Nessuna voce con «{testo}»</p>}
+        </div>
       )}
     </div>
   );
