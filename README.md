@@ -1,6 +1,6 @@
 # Dataforseo
 
-Mappa le attività di una zona, le divide per settore, analizza i loro siti (SEO, GEO e AEO), prepara un report in PDF e lo manda per email a chi ha dato il consenso.
+Mappa le attività di una zona, le divide per settore, analizza i loro siti (SEO, GEO e AEO), prepara un report in PDF per chi ha un sito, per chi ce l'ha guasto e per chi non ce l'ha, e lo manda per email a chi ha dato il consenso. Per WhatsApp prepara il messaggio: lo invia chi usa l'app. Di ogni attività si segnano stato del contatto, note e giorno in cui richiamare.
 
 Zona attuale: Desenzano del Garda, Sirmione, Peschiera del Garda e Lonato del Garda.
 
@@ -63,7 +63,7 @@ Senza chiavi il resto funziona. Le ricerche a pagamento si fermano al limite men
 
 ## Regole
 
-- Un'email trovata online non è un consenso. L'app invia il report solo a chi ha un consenso registrato e non revocato.
+- Un'email trovata online non è un consenso. L'app invia il report solo a chi ha un consenso registrato e non revocato, e solo per il canale indicato. «Non ricontattare» ferma ogni invio.
 - L'analisi legge la pagina iniziale e, se mancano email o cellulare, quella dei contatti, salvo divieto in `robots.txt`. Si presenta come `AnalisiSitiLocali/1.0`.
 
 ## Aggiungere un comune

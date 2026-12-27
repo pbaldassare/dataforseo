@@ -7,6 +7,7 @@ import { chiama, type Attivita } from "../lib/api.ts";
 import { data as giorno, maiuscola, numero, telefono } from "../lib/formato.ts";
 import { interroga } from "../lib/interroga.ts";
 import { AREE } from "../../supabase/functions/_shared/controlli.ts";
+import { CONTATTO } from "../../supabase/functions/_shared/proposta.ts";
 
 const Mappa = lazy(() => import("../components/Mappa.tsx"));
 const PER_PAGINA = 50;
@@ -21,6 +22,9 @@ const STATI: [string, string, (a: Attivita) => unknown][] = [
   ["consenso", "Con consenso", (a) => a.consenso],
   ["inviate", "Report inviato", (a) => a.inviata],
 ];
+
+const DA_RICHIAMARE = "Da richiamare entro oggi";
+const daRichiamare = (a: Attivita) => a.richiamo != null && a.contatto !== "no" && a.richiamo <= new Date().toLocaleDateString("sv-SE");
 
 /** Perché manca il voto. */
 export function statoSito(a: Pick<Attivita, "sito" | "catena" | "stato_sito" | "seo">): [Tono, string] | null {
@@ -45,14 +49,14 @@ export default function ElencoAttivita() {
       return n;
     }, { replace: true });
 
-  const comune = p("comune"), settore = p("settore"), categoria = p("categoria"), ordina = p("ordina"), mappa = p("vista") === "mappa";
+  const comune = p("comune"), settore = p("settore"), categoria = p("categoria"), contatto = p("contatto"), ordina = p("ordina"), mappa = p("vista") === "mappa";
   const q = useDeferredValue(p("q"));
   const comuni = useMemo(() => [...new Set((data ?? []).map((a) => a.comune))].sort(), [data]);
   const domanda = useMemo(() => interroga(q, comuni), [q, comuni]);
   const conCellulare = p("cellulare") !== "", conEmail = p("email") !== "";
   const base = useMemo(
-    () => (data ?? []).filter((a) => (!comune || a.comune === comune) && (!settore || a.settore === settore) && (!categoria || a.categoria === categoria) && (!conCellulare || a.cellulare) && (!conEmail || a.email) && domanda.prova(a)),
-    [data, comune, settore, categoria, conCellulare, conEmail, domanda],
+    () => (data ?? []).filter((a) => (!comune || a.comune === comune) && (!settore || a.settore === settore) && (!categoria || a.categoria === categoria) && (!contatto || (contatto === DA_RICHIAMARE ? daRichiamare(a) : CONTATTO[a.contatto] === contatto)) && (!conCellulare || a.cellulare) && (!conEmail || a.email) && domanda.prova(a)),
+    [data, comune, settore, categoria, contatto, conCellulare, conEmail, domanda],
   );
   const stato = STATI.find(([k]) => k === p("stato")) ?? STATI[0];
   const righe = useMemo(() => {
@@ -110,10 +114,11 @@ export default function ElencoAttivita() {
           </>
         )}
       </div>
-      <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Tendina nome="Comune" tutti="Tutti i comuni" voci={comuni} valore={comune} scegli={(v) => imposta({ comune: v, categoria: "" })} />
         <Tendina nome="Settore" tutti="Tutti i settori" voci={settori} valore={settore} scegli={(v) => imposta({ settore: v, categoria: "" })} />
         <Tendina nome="Categoria" tutti="Tutte le categorie" voci={categorie} valore={categoria} scegli={(v) => imposta({ categoria: v })} />
+        <Tendina nome="Contatto" tutti="Tutti i contatti" voci={[DA_RICHIAMARE, ...Object.values(CONTATTO)]} valore={contatto} scegli={(v) => imposta({ contatto: v })} />
         {/* Dove la tabella diventa un elenco di schede mancano le intestazioni da toccare. */}
         <select aria-label="Ordina" value={ordina} onChange={(e) => imposta({ ordina: e.target.value })} className={cx("campo", !mappa && "xl:hidden", mappa && "hidden")}>
           <option value="">Ordina per nome</option>
@@ -168,8 +173,10 @@ export default function ElencoAttivita() {
                           {a.nome}
                         </Link>
                         <span className="block text-[13px] text-muted-foreground">{[a.categoria && maiuscola(a.categoria), a.indirizzo, a.comune].filter(Boolean).join(" · ")}</span>
-                        {(a.consenso || a.inviata) && (
-                          <span className="mt-1 flex gap-1.5">
+                        {(a.consenso || a.inviata || a.contatto !== "da_contattare" || a.richiamo) && (
+                          <span className="mt-1 flex flex-wrap gap-1.5">
+                            {a.contatto !== "da_contattare" && <Pillola tono={a.contatto === "no" ? "problema" : a.contatto === "contattata" ? "neutro" : "ok"}>{CONTATTO[a.contatto]}</Pillola>}
+                            {a.richiamo && a.contatto !== "no" && <Pillola tono={daRichiamare(a) ? "attenzione" : "neutro"}>Richiamare il {giorno(a.richiamo)}</Pillola>}
                             {a.consenso && <Pillola tono="ok">Consenso dato</Pillola>}
                             {a.inviata && <Pillola>Report inviato il {giorno(a.inviata)}</Pillola>}
                           </span>

@@ -4,7 +4,7 @@ import type { Attivita } from "../src/lib/api.ts";
 import { interroga } from "../src/lib/interroga.ts";
 
 const COMUNI = ["Desenzano del Garda", "Lonato del Garda", "Sirmione"];
-const a = (id: string, altro: Partial<Attivita>): Attivita => ({ id, nome: id, comune: "Sirmione", settore: "Servizi e imprese", categoria: null, indirizzo: null, telefono: null, cellulare: null, email: null, sito: null, stato_sito: null, catena: false, lat: 0, lon: 0, consenso: false, inviata: null, seo: null, geo: null, aeo: null, ...altro });
+const a = (id: string, altro: Partial<Attivita>): Attivita => ({ id, nome: id, comune: "Sirmione", settore: "Servizi e imprese", categoria: null, indirizzo: null, telefono: null, cellulare: null, email: null, sito: null, stato_sito: null, catena: false, lat: 0, lon: 0, consenso: false, inviata: null, contatto: "da_contattare", richiamo: null, seo: null, geo: null, aeo: null, ...altro });
 const TUTTE = [
   a("trattoria", { nome: "Da Mario", settore: "Ristorazione e bar", categoria: "ristorante", indirizzo: "Via Roma 1" }),
   a("bar", { nome: "Bar Sport", settore: "Ristorazione e bar", categoria: "bar", comune: "Desenzano del Garda", email: "bar@sport.it", sito: "sport.it", seo: 5, geo: 3, aeo: 1 }),

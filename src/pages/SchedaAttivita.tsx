@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, Download, Mail, Minus, RefreshCw, X } from "lucide-react";
+import { Check, ChevronDown, Download, Mail, MessageCircle, Minus, RefreshCw, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
-import { Attesa, Bottone, Campo, Finestra, giudizio, Percorso, Pillola, Sezione, useTitolo, Voto } from "../components/ui.tsx";
+import { Attesa, Bottone, Campo, Finestra, giudizio, Percorso, Pillola, Sezione, stileBottone, useTitolo, Voto } from "../components/ui.tsx";
 import { chiama, type Scheda, type Visibilita } from "../lib/api.ts";
 import { data as giorno, maiuscola, numero, telefono } from "../lib/formato.ts";
 import { creaReport, scarica } from "../report/crea.tsx";
@@ -11,14 +11,20 @@ import { statoSito } from "./ElencoAttivita.tsx";
 import { AREE, CONTROLLI, problemi, riempi, type Area, type Esiti } from "../../supabase/functions/_shared/controlli.ts";
 import { NOMI } from "../../supabase/functions/_shared/dataforseo.ts";
 import { componiMail, mancanti } from "../../supabase/functions/_shared/mail.ts";
+import { componiWhatsapp, CONTATTO, copione, gruppo, type Gruppo } from "../../supabase/functions/_shared/proposta.ts";
 
 const AREE_ID: Area[] = ["seo", "geo", "aeo"];
+const REPORT: Record<Gruppo, string> = {
+  senza: "Una pagina: perché serve un sito, chi si trova al posto loro e da dove cominciare.",
+  guasto: "Una pagina: che cosa non va nel sito e come sistemarlo. Prima aprilo tu: potrebbe essere già tornato a posto.",
+  analizzato: "Due pagine con voti, problemi e rimedi.",
+};
 
 export default function SchedaAttivita() {
   const { id = "" } = useParams();
   const cache = useQueryClient();
   const { data: s, error, refetch } = useQuery({ queryKey: ["scheda", id], queryFn: () => chiama<Scheda>("scheda", { id }) });
-  const [finestra, setFinestra] = useState<"consenso" | "mail" | null>(null);
+  const [finestra, setFinestra] = useState<"consenso" | "mail" | "whatsapp" | null>(null);
   useTitolo(s?.attivita.nome);
   const aggiorna = () => Promise.all([cache.invalidateQueries({ queryKey: ["scheda", id] }), cache.invalidateQueries({ queryKey: ["elenco"] })]);
   const onError = (e: Error) => toast.error(e.message);
@@ -40,7 +46,7 @@ export default function SchedaAttivita() {
   const revoca = useMutation({ mutationFn: () => chiama("revoca", { id }), onSuccess: () => (toast.success("Consenso revocato: non si può più scrivere."), aggiorna()), onError });
 
   if (!s) return <Attesa errore={error} riprova={refetch} />;
-  const a = s.attivita, perche = statoSito(a), consenso = s.consensi.find((c) => !c.revocato_il);
+  const a = s.attivita, perche = statoSito(a), consenso = s.consensi.find((c) => !c.revocato_il), tipo = gruppo(a), basta = s.contatto.stato === "no";
 
   return (
     <>
@@ -80,30 +86,53 @@ export default function SchedaAttivita() {
         </div>
 
         <aside className="space-y-6">
-          {a.controlli && (
+          <Sezione titolo="Contatto">
+            <Segui s={s} fatto={aggiorna} />
+          </Sezione>
+          {tipo && !consenso && !basta && (
+            <Sezione titolo="Che cosa dire">
+              <p>«{copione(s.impostazioni, a)}»</p>
+              <p className="mt-3 text-[13px] text-muted-foreground">
+                Di persona o al telefono. Prima di chiamare controlla il numero nel{" "}
+                <a href="https://registrodelleopposizioni.it" target="_blank" rel="noreferrer" className="link">Registro delle opposizioni</a>. Se dicono di sì, registra il consenso qui sotto.
+              </p>
+            </Sezione>
+          )}
+          {tipo && (
             <Sezione titolo="Report">
-              <p className="mb-4 text-muted-foreground">Due pagine con voti, problemi e rimedi. Sito letto il {giorno(a.giorno!)}.</p>
+              <p className="mb-4 text-muted-foreground">{REPORT[tipo]}{tipo === "analizzato" && ` Sito letto il ${giorno(a.giorno!)}.`}</p>
               <div className="grid gap-2">
                 <Bottone attesa={report.isPending} onClick={() => report.mutate()}>
                   {!report.isPending && <Download aria-hidden className="h-4 w-4" />} Scarica il PDF
                 </Bottone>
-                <Bottone variante="bordo" attesa={analizza.isPending} onClick={() => analizza.mutate()}>
-                  {!analizza.isPending && <RefreshCw aria-hidden className="h-4 w-4" />} Rileggi il sito
-                </Bottone>
+                {a.controlli && (
+                  <Bottone variante="bordo" attesa={analizza.isPending} onClick={() => analizza.mutate()}>
+                    {!analizza.isPending && <RefreshCw aria-hidden className="h-4 w-4" />} Rileggi il sito
+                  </Bottone>
+                )}
               </div>
             </Sezione>
           )}
           <Sezione titolo="Consenso">
             {consenso ? (
               <>
-                <p className="break-words font-medium">{consenso.email}</p>
+                {consenso.email && <p className="break-words font-medium">{consenso.email}</p>}
+                {consenso.cellulare && <p className="font-medium">WhatsApp {telefono(consenso.cellulare)}</p>}
                 <p className="mt-1 break-words text-muted-foreground">
                   Dato il {giorno(consenso.dato_il)}. {consenso.come}
                 </p>
                 <div className="mt-4 grid gap-2">
-                  <Bottone disabled={!a.controlli} onClick={() => setFinestra("mail")}>
-                    <Mail aria-hidden className="h-4 w-4" /> Prepara la mail
-                  </Bottone>
+                  {basta && <p className="text-destructive">Hai segnato di non ricontattarla: gli invii sono fermi.</p>}
+                  {consenso.email && (
+                    <Bottone disabled={!tipo || basta} onClick={() => setFinestra("mail")}>
+                      <Mail aria-hidden className="h-4 w-4" /> Prepara la mail
+                    </Bottone>
+                  )}
+                  {consenso.cellulare && (
+                    <Bottone disabled={!tipo || basta} onClick={() => setFinestra("whatsapp")}>
+                      <MessageCircle aria-hidden className="h-4 w-4" /> Prepara il WhatsApp
+                    </Bottone>
+                  )}
                   <Bottone variante="pericolo" attesa={revoca.isPending} onClick={() => confirm("Revocare il consenso? Non si potrà più scrivere a questa attività.") && revoca.mutate()}>
                     Revoca il consenso
                   </Bottone>
@@ -111,7 +140,7 @@ export default function SchedaAttivita() {
               </>
             ) : (
               <>
-                <p className="mb-4 text-muted-foreground">Per legge la mail con il report parte solo dopo il consenso, anche verso le aziende.</p>
+                <p className="mb-4 text-muted-foreground">Per legge mail e WhatsApp con il report partono solo dopo il consenso, anche verso le aziende.</p>
                 <Bottone variante="bordo" className="w-full" onClick={() => setFinestra("consenso")}>
                   Registra il consenso
                 </Bottone>
@@ -134,7 +163,27 @@ export default function SchedaAttivita() {
       </div>
       {finestra === "consenso" && <NuovoConsenso id={id} chiudi={() => setFinestra(null)} fatto={aggiorna} />}
       {finestra === "mail" && consenso && <Spedisci s={s} consenso={consenso} chiudi={() => setFinestra(null)} fatto={aggiorna} />}
+      {finestra === "whatsapp" && consenso?.cellulare && <Whatsapp s={s} cellulare={consenso.cellulare} chiudi={() => setFinestra(null)} />}
     </>
+  );
+}
+
+function Segui({ s, fatto }: { s: Scheda; fatto: () => unknown }) {
+  const c = s.contatto;
+  const salva = useMutation({ mutationFn: (d: object) => chiama("segui", { id: s.attivita.id, ...d }), onSuccess: () => (toast.success("Contatto aggiornato."), fatto()), onError: (e) => toast.error(e.message) });
+  return (
+    <form className="space-y-4" onSubmit={(e: FormEvent<HTMLFormElement>) => (e.preventDefault(), salva.mutate(Object.fromEntries(new FormData(e.currentTarget))))}>
+      <Campo label="A che punto è">
+        {(p) => (
+          <select {...p} name="stato" defaultValue={c.stato} className="campo">
+            {Object.entries(CONTATTO).map(([k, nome]) => <option key={k} value={k}>{nome}</option>)}
+          </select>
+        )}
+      </Campo>
+      <Campo label="Da richiamare il">{(p) => <input {...p} name="richiamo" type="date" defaultValue={c.richiamo ?? ""} className="campo" />}</Campo>
+      <Campo label="Note">{(p) => <textarea {...p} name="note" rows={3} maxLength={2000} defaultValue={c.note} placeholder="Con chi hai parlato e che cosa ha detto" className="campo h-auto py-2" />}</Campo>
+      <Bottone type="submit" variante="bordo" className="w-full" attesa={salva.isPending}>Salva</Bottone>
+    </form>
   );
 }
 
@@ -261,7 +310,8 @@ function NuovoConsenso({ id, chiudi, fatto }: { id: string; chiudi: () => void; 
     <Finestra titolo="Registra il consenso" chiudi={chiudi}>
       <form className="space-y-4" onSubmit={(e: FormEvent<HTMLFormElement>) => (e.preventDefault(), salva.mutate(Object.fromEntries(new FormData(e.currentTarget))))}>
         <p className="text-muted-foreground">Vale una richiesta scritta, un modulo firmato o una casella spuntata da loro. Non vale un indirizzo trovato sul web.</p>
-        <Campo label="Email che ha dato il consenso">{(p) => <input {...p} name="email" type="email" autoComplete="off" required className="campo" />}</Campo>
+        <Campo label="Email">{(p) => <input {...p} name="email" type="email" autoComplete="off" className="campo" />}</Campo>
+        <Campo label="Cellulare per WhatsApp" aiuto="Compila solo i canali per cui ha detto di sì.">{(p) => <input {...p} name="cellulare" type="tel" autoComplete="off" className="campo" />}</Campo>
         <Campo label="Come l'ha dato" aiuto="È la tua prova: scrivi chi, dove e dov'è conservato.">
           {(p) => <textarea {...p} name="come" required minLength={10} maxLength={500} rows={3} placeholder="Modulo firmato in negozio dalla titolare, foto nella cartella Consensi" className="campo h-auto py-2" />}
         </Campo>
@@ -286,7 +336,7 @@ const inBase64 = (b: Blob) =>
 
 function Spedisci({ s, consenso, chiudi, fatto }: { s: Scheda; consenso: Scheda["consensi"][number]; chiudi: () => void; fatto: () => unknown }) {
   const a = s.attivita, manca = mancanti(s.impostazioni);
-  const mail = componiMail(s.impostazioni, { nome: a.nome, comune: a.comune, categoria: a.categoria, sito: a.sito!, voti: a as Record<Area, number>, esiti: a.controlli! }, consenso);
+  const mail = componiMail(s.impostazioni, a, consenso);
   const invia = useMutation({ mutationFn: async () => chiama("invia", { id: a.id, pdf: await inBase64(await creaReport(s)) }), onSuccess: () => (toast.success(`Mail inviata a ${consenso.email}.`), chiudi(), fatto()) });
   return (
     <Finestra titolo="Mail con il report" chiudi={chiudi} larga>
@@ -309,6 +359,33 @@ function Spedisci({ s, consenso, chiudi, fatto }: { s: Scheda; consenso: Scheda[
       <div className="mt-5 flex flex-wrap justify-end gap-2">
         <Bottone variante="bordo" onClick={chiudi}>Annulla</Bottone>
         <Bottone disabled={manca.length > 0} attesa={invia.isPending} onClick={() => invia.mutate()}>Invia la mail</Bottone>
+      </div>
+    </Finestra>
+  );
+}
+
+/** Il messaggio lo invia chi usa l'app, dal suo WhatsApp: qui si prepara soltanto. */
+function Whatsapp({ s, cellulare, chiudi }: { s: Scheda; cellulare: string; chiudi: () => void }) {
+  const m = s.impostazioni, testo = componiWhatsapp(m, s.attivita), pronto = Boolean(m.nome && m.presentazione);
+  const pdf = useMutation({ mutationFn: async () => scarica(await creaReport(s), s.attivita.nome), onError: (e) => toast.error(e.message) });
+  return (
+    <Finestra titolo="WhatsApp con il report" chiudi={chiudi}>
+      <p className="mb-3">A <b className="font-medium">{telefono(cellulare)}</b></p>
+      <p className="whitespace-pre-wrap break-words rounded-lg border bg-muted px-4 py-3">{testo}</p>
+      {pronto ? (
+        <p className="mt-4 text-muted-foreground">Scarica il PDF, apri WhatsApp e allegalo: il messaggio parte solo quando lo invii tu.</p>
+      ) : (
+        <p role="alert" className="mt-4 rounded-lg border border-warning/40 bg-warning/10 px-4 py-3">
+          Mancano il tuo nome o la presentazione. <Link to="/impostazioni" className="link">Completa le impostazioni</Link>
+        </p>
+      )}
+      <div className="mt-5 flex flex-wrap justify-end gap-2">
+        <Bottone variante="bordo" attesa={pdf.isPending} onClick={() => pdf.mutate()}>Scarica il PDF</Bottone>
+        {pronto && (
+          <a href={`https://wa.me/${cellulare.slice(1)}?text=${encodeURIComponent(testo)}`} target="_blank" rel="noreferrer" className={stileBottone()}>
+            Apri WhatsApp
+          </a>
+        )}
       </div>
     </Finestra>
   );

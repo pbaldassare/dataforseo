@@ -55,14 +55,14 @@ test("ricerche: senza credenziali no, poi una volta sola e mai oltre il limite",
   assert.equal((await b.chiedi("scheda", { id: "s" })).visibilita.parola, "dentista Sirmione");
 
   for (const errata of [{ categoria: "x'; drop table attivita" }, { comune: "Verona" }]) assert.match((await b.chiedi("cerca", { ...dentista, ...errata })).errore, /sconosciuti/);
-  await b.chiedi("salva_impostazioni", { nome: "", telefono: "", email: "", mittente: "", link: "", limite_usd: 0.007 });
+  await b.chiedi("salva_impostazioni", { nome: "", telefono: "", presentazione: "", email: "", mittente: "", link: "", limite_usd: 0.007 });
   const due = await Promise.all(["bar", "hotel"].map((categoria) => b.chiedi("cerca", { tipo: "mappa", categoria, comune })));
   assert.deepEqual(due.map((r) => r.stato).sort(), [200, 409]);
   assert.match(due.find((r) => r.stato === 409)!.errore, /Limite del mese/);
 });
 
 test("ricerche: errore spiegato e costo vero; se la risposta non arriva resta il costo previsto", async () => {
-  await b.chiedi("salva_impostazioni", { nome: "", telefono: "", email: "", mittente: "", link: "", limite_usd: 1 });
+  await b.chiedi("salva_impostazioni", { nome: "", telefono: "", presentazione: "", email: "", mittente: "", link: "", limite_usd: 1 });
   b.finti["api.dataforseo.com"] = () => ({ status_code: 40200, status_message: "Payment Required.", tasks: null });
   assert.match((await b.chiedi("cerca", { tipo: "chatgpt", categoria: "bar", comune: "Desenzano del Garda" })).errore, /credito/);
   assert.equal(Number((await riga("select sum(costo) s from dataforseo.ricerche where tipo = 'chatgpt'")).s), 0);
@@ -88,11 +88,11 @@ test("mail: parte solo con impostazioni complete e consenso valido, una volta al
 
   assert.match((await invia()).errore, /Manca il consenso/);
   const consenso = { id: "a", email: "rossi@studiorossi.it", come: "Modulo firmato in studio", dato_il: "2026-01-10" };
-  for (const errato of [{ email: "non-una-mail" }, { come: "sì" }, { dato_il: "2999-01-01" }, { dato_il: "2026-02-31" }]) assert.equal((await b.chiedi("consenso", { ...consenso, ...errato })).stato >= 400, true, JSON.stringify(errato));
+  for (const errato of [{ email: "non-una-mail" }, { come: "sì" }, { dato_il: "2999-01-01" }, { dato_il: "2026-02-31" }, { email: "" }, { cellulare: "12" }]) assert.equal((await b.chiedi("consenso", { ...consenso, ...errato })).stato >= 400, true, JSON.stringify(errato));
   assert.equal((await b.chiedi("consenso", consenso)).stato, 200);
   assert.match((await b.chiedi("consenso", consenso)).errore, /già un consenso/);
   assert.match((await invia()).errore, /Completa le impostazioni/);
-  const impostazioni = { nome: "Paolo <x>", telefono: "+39 030 0000000", email: "io@prova.it", mittente: "report@prova.it", link: "https://prova.it/chiamata", limite_usd: 1 };
+  const impostazioni = { nome: "Paolo <x>", telefono: "+39 030 0000000", presentazione: "Faccio il programmatore qui in zona.", email: "io@prova.it", mittente: "report@prova.it", link: "https://prova.it/chiamata", limite_usd: 1 };
   assert.match((await b.chiedi("salva_impostazioni", { ...impostazioni, link: "javascript:alert(1)" })).errore, /https/);
   assert.equal((await b.chiedi("salva_impostazioni", impostazioni)).stato, 200);
   assert.match((await invia("PGh0bWw+")).errore, /non è un PDF/);
@@ -106,6 +106,7 @@ test("mail: parte solo con impostazioni complete e consenso valido, una volta al
   const { corpo } = b.chiamate.at(-1)!;
   assert.deepEqual([corpo.from, corpo.to, corpo.reply_to], ["Paolo x <report@prova.it>", ["rossi@studiorossi.it"], "io@prova.it"]);
   assert.match(corpo.html, /Paolo &#60;x&#62;/);
+  assert.match(corpo.text, /sono Paolo <x>\. Faccio il programmatore qui in zona\./);
   assert.match(corpo.text, /10 gennaio 2026/);
   assert.match((await invia()).errore, /già scritto/);
   assert.equal(spedite(), 2);
@@ -113,4 +114,29 @@ test("mail: parte solo con impostazioni complete e consenso valido, una volta al
   await b.chiedi("revoca", { id: "a" });
   assert.match((await invia()).errore, /Manca il consenso/);
   assert.equal(spedite(), 2);
+});
+
+test("contatto: si salva, si ritrova in elenco e «non ricontattare» ferma la mail", async () => {
+  const contatto = async (id: string) => (await b.chiedi("scheda", { id })).contatto;
+  assert.deepEqual(await contatto("b"), { stato: "da_contattare", note: "", richiamo: null });
+  assert.equal((await b.chiedi("segui", { id: "b", stato: "contattata", note: "Risentire il titolare", richiamo: "2026-02-03" })).stato, 200);
+  assert.deepEqual(await contatto("b"), { stato: "contattata", note: "Risentire il titolare", richiamo: "2026-02-03" });
+  const bar = Object.values(await b.chiedi("elenco")).find((a: any) => a.id === "b") as any;
+  assert.deepEqual([bar.contatto, bar.richiamo], ["contattata", "2026-02-03"]);
+  for (const errato of [{ stato: "boh" }, { stato: "cliente", richiamo: "2026-02-31" }, { stato: "cliente", id: "manca" }]) assert.equal((await b.chiedi("segui", { id: "b", ...errato })).stato >= 400, true, JSON.stringify(errato));
+
+  // Senza sito: basta il consenso, i voti non servono.
+  const consenso = { id: "b", come: "Detto di sì al banco, dalla titolare", dato_il: "2026-01-10" };
+  assert.equal((await b.chiedi("consenso", { ...consenso, cellulare: "333 123 4567" })).stato, 200);
+  assert.equal((await b.chiedi("scheda", { id: "b" })).consensi[0].cellulare, "+393331234567");
+  assert.match((await b.chiedi("invia", { id: "b", pdf: PDF })).errore, /Manca il consenso/); // vale solo per WhatsApp
+  await b.chiedi("revoca", { id: "b" });
+  await b.chiedi("consenso", { ...consenso, email: "bar@blu.it" });
+  await b.chiedi("segui", { id: "b", stato: "no" });
+  assert.match((await b.chiedi("invia", { id: "b", pdf: PDF })).errore, /non ricontattare/);
+  await b.chiedi("segui", { id: "b", stato: "interessata" });
+  assert.equal((await b.chiedi("invia", { id: "b", pdf: PDF })).stato, 200);
+  const { corpo } = b.chiamate.at(-1)!;
+  assert.match(corpo.text, /non risulta un vostro sito/);
+  assert.doesNotMatch(corpo.text + corpo.html, /null|undefined|\/10/);
 });

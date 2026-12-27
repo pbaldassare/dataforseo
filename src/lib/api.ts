@@ -2,6 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import type { Area, Esiti } from "../../supabase/functions/_shared/controlli.ts";
 import type { Risultato, Tipo, Volume } from "../../supabase/functions/_shared/dataforseo.ts";
 import type { Mittente } from "../../supabase/functions/_shared/mail.ts";
+import type { StatoContatto, Vicini } from "../../supabase/functions/_shared/proposta.ts";
 
 export const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_KEY, { auth: { storageKey: "dataforseo" } });
 
@@ -33,6 +34,9 @@ export interface Attivita extends Voti {
   lon: number;
   consenso: boolean;
   inviata: string | null;
+  contatto: StatoContatto;
+  /** Giorno in cui risentirla. */
+  richiamo: string | null;
 }
 export interface Visibilita {
   parola: string;
@@ -40,9 +44,11 @@ export interface Visibilita {
   ricerche: { tipo: Tipo; creata_il: string; totale: number; suoi: Risultato[]; primi: Risultato[] }[];
 }
 export interface Scheda {
-  attivita: Omit<Attivita, "consenso" | "inviata"> & { cellulare_sito: string | null; email_sito: string | null; giorno: string | null; controlli: Esiti | null };
+  attivita: Omit<Attivita, "consenso" | "inviata" | "contatto" | "richiamo"> & { cellulare_sito: string | null; email_sito: string | null; giorno: string | null; controlli: Esiti | null };
   storia: ({ giorno: string } & Record<Area, number>)[];
-  consensi: { id: number; email: string; come: string; dato_il: string; revocato_il: string | null }[];
+  contatto: { stato: StatoContatto; note: string; richiamo: string | null };
+  vicini: Vicini;
+  consensi: { id: number; email: string | null; cellulare: string | null; come: string; dato_il: string; revocato_il: string | null }[];
   invii: { giorno: string; oggetto: string; email: string }[];
   visibilita: Visibilita;
   impostazioni: Mittente;

@@ -4,6 +4,7 @@ import { estraneo, leggi, recapiti, valuta } from "../_shared/analisi.ts";
 import { voto } from "../_shared/controlli.ts";
 import { abbina, type Conosciuta, leggiRisultati, NOMI, parola, PREZZI, richiesta, type Risultato, type Tipo } from "../_shared/dataforseo.ts";
 import { componiMail, mancanti, type Mittente } from "../_shared/mail.ts";
+import { CONTATTO, gruppo, type Soggetto } from "../_shared/proposta.ts";
 
 /** Date come testo e numeri come numeri; niente comandi preparati, per i collegamenti condivisi. */
 export const OPZIONI = {
@@ -36,12 +37,20 @@ class Rifiuto extends Error {
 }
 
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type" };
+const CELLULARE = /^\+\d{9,15}$/;
 const EMAIL = /^[^\s@<>",;]+@[^\s@<>",;]+\.[a-z]{2,}$/i;
 
 function testo(d: Dati, campo: string, massimo = 200) {
   const v = d[campo];
   if (typeof v !== "string" || !v.trim() || v.length > massimo) throw new Rifiuto(`Valore mancante o troppo lungo: ${campo}.`);
   return v.trim();
+}
+
+/** Un giorno che non esiste (31 febbraio) cambierebbe data. */
+function giornoVero(d: Dati, campo: string) {
+  const v = testo(d, campo, 10), g = new Date(v);
+  if (Number.isNaN(+g) || g.toISOString().slice(0, 10) !== v) throw new Rifiuto("La data non è valida.");
+  return v;
 }
 
 /** Login e password API stanno nei segreti della funzione. */
@@ -84,8 +93,9 @@ const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
     dentro((sql) => sql`
       select a.id, a.nome, a.comune, a.settore, a.categoria, a.indirizzo, a.telefono, coalesce(a.cellulare, a.cellulare_sito) as cellulare, coalesce(a.email_sito, a.email) as email, a.sito, a.stato_sito, a.catena, a.lat, a.lon, u.seo, u.geo, u.aeo,
         exists (select from consensi c where c.attivita_id = a.id and c.revocato_il is null) as consenso,
-        (select max(i.giorno) from invii i join consensi c on c.id = i.consenso_id where c.attivita_id = a.id) as inviata
-      from attivita a left join ultime_analisi u on u.attivita_id = a.id order by a.nome`),
+        (select max(i.giorno) from invii i join consensi c on c.id = i.consenso_id where c.attivita_id = a.id) as inviata,
+        coalesce(k.stato, 'da_contattare') as contatto, k.richiamo
+      from attivita a left join ultime_analisi u on u.attivita_id = a.id left join contatti k on k.attivita_id = a.id order by a.nome`),
 
   scheda: (d, { dentro }) =>
     dentro(async (sql) => {
@@ -96,7 +106,9 @@ const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
       return {
         attivita,
         storia: await sql`select giorno, seo, geo, aeo from analisi where attivita_id = ${attivita.id} order by giorno`,
-        consensi: await sql`select id, email, come, dato_il, revocato_il from consensi where attivita_id = ${attivita.id} order by id desc`,
+        contatto: (await sql`select stato, note, richiamo from contatti where attivita_id = ${attivita.id}`)[0] ?? { stato: "da_contattare", note: "", richiamo: null },
+        vicini: (await sql`select count(*)::int as totale, count(sito)::int as con_sito from attivita where comune = ${attivita.comune} and categoria = ${attivita.categoria} and not catena`)[0],
+        consensi: await sql`select id, email, cellulare, come, dato_il, revocato_il from consensi where attivita_id = ${attivita.id} order by id desc`,
         invii: await sql`select i.giorno, i.oggetto, c.email from invii i join consensi c on c.id = i.consenso_id where c.attivita_id = ${attivita.id} order by i.giorno desc`,
         visibilita: {
           parola: chiave,
@@ -109,7 +121,7 @@ const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
             primi: (risultati as Risultato[]).filter((r) => !r.ai).slice(0, 3),
           })),
         },
-        impostazioni: (await sql`select nome, telefono, email, mittente, link from impostazioni`)[0],
+        impostazioni: (await sql`select nome, telefono, presentazione, email, mittente, link from impostazioni`)[0],
       };
     }),
 
@@ -174,16 +186,28 @@ const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
     return { nuova: true, costo: r.costo, nome: NOMI[tipo] };
   },
 
+  segui: (d, { dentro }) =>
+    dentro(async (sql) => {
+      const id = testo(d, "id"), stato = testo(d, "stato"), note = d.note ? testo(d, "note", 2000) : "", richiamo = d.richiamo ? giornoVero(d, "richiamo") : null;
+      if (!Object.hasOwn(CONTATTO, stato)) throw new Rifiuto("Stato del contatto sconosciuto.");
+      await attivitaPer(sql, id);
+      await sql`insert into contatti (attivita_id, stato, note, richiamo) values (${id}, ${stato}, ${note}, ${richiamo})
+        on conflict (attivita_id) do update set stato = excluded.stato, note = excluded.note, richiamo = excluded.richiamo, aggiornato_il = now()`;
+    }),
+
   consenso: (d, { dentro }) =>
     dentro(async (sql) => {
-      const id = testo(d, "id"), email = testo(d, "email"), come = testo(d, "come", 500), dato = testo(d, "dato_il", 10);
-      if (!EMAIL.test(email)) throw new Rifiuto("L'indirizzo email non è valido.");
+      const id = testo(d, "id"), email = d.email ? testo(d, "email") : null, come = testo(d, "come", 500), dato = giornoVero(d, "dato_il");
+      const cifre = d.cellulare ? testo(d, "cellulare", 30).replace(/[\s./()-]/g, "").replace(/^00/, "+") : null;
+      const cellulare = cifre && !cifre.startsWith("+") ? "+39" + cifre : cifre;
+      if (!email && !cellulare) throw new Rifiuto("Scrivi l'email, il cellulare o tutti e due.");
+      if (email && !EMAIL.test(email)) throw new Rifiuto("L'indirizzo email non è valido.");
+      if (cellulare && !CELLULARE.test(cellulare)) throw new Rifiuto("Il numero di cellulare non è valido.");
       if (come.length < 10) throw new Rifiuto("Scrivi come e dove è stato dato il consenso: è la tua prova.");
-      const d0 = new Date(dato); // un giorno che non esiste (31 febbraio) cambierebbe data
-      if (Number.isNaN(+d0) || d0.toISOString().slice(0, 10) !== dato || (await sql`select ${dato}::date > current_date as futura`)[0].futura) throw new Rifiuto("La data del consenso non è valida.");
+      if ((await sql`select ${dato}::date > current_date as futura`)[0].futura) throw new Rifiuto("La data del consenso non è valida.");
       await attivitaPer(sql, id);
       if ((await sql`select from consensi where attivita_id = ${id} and revocato_il is null`).length) throw new Rifiuto("C'è già un consenso valido per questa attività.", 409);
-      await sql`insert into consensi (attivita_id, email, come, dato_il) values (${id}, ${email}, ${come}, ${dato})`;
+      await sql`insert into consensi (attivita_id, email, cellulare, come, dato_il) values (${id}, ${email}, ${cellulare}, ${come}, ${dato})`;
     }),
 
   revoca: (d, { dentro }) => dentro((sql) => sql`update consensi set revocato_il = current_date where attivita_id = ${testo(d, "id")} and revocato_il is null`.then(() => undefined)),
@@ -194,19 +218,20 @@ const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
     const chiave = env("DATAFORSEO_RESEND_KEY");
     // Tutto in una transazione: se la mail non parte, l'invio non resta segnato.
     await dentro(async (sql) => {
-      const [c] = await sql`select id, email, dato_il from consensi where attivita_id = ${id} and revocato_il is null for update`;
+      const [c] = await sql`select id, email, dato_il from consensi where attivita_id = ${id} and revocato_il is null and email is not null for update`;
       if (!c) throw new Rifiuto("Manca il consenso: senza, la mail non può partire.", 409);
-      const a = await attivitaPer(sql, id);
-      if (!a.controlli) throw new Rifiuto("Prima va analizzato il sito.", 409);
-      const [m] = await sql<Mittente[]>`select nome, telefono, email, mittente, link from impostazioni`;
+      if ((await sql`select from contatti where attivita_id = ${id} and stato = 'no'`).length) throw new Rifiuto("Hai segnato di non ricontattare questa attività.", 409);
+      const a = (await attivitaPer(sql, id)) as unknown as Soggetto;
+      if (!gruppo(a)) throw new Rifiuto("Prima va analizzato il sito.", 409);
+      const [m] = await sql<Mittente[]>`select nome, telefono, presentazione, email, mittente, link from impostazioni`;
       if (mancanti(m).length) throw new Rifiuto(`Completa le impostazioni: manca ${mancanti(m).join(", ")}.`, 409);
       if (!chiave) throw new Rifiuto("La posta non è ancora collegata: manca la chiave di Resend.", 409);
-      const mail = componiMail(m, { nome: a.nome, comune: a.comune, categoria: a.categoria, sito: a.sito, voti: { seo: a.seo, geo: a.geo, aeo: a.aeo }, esiti: a.controlli }, { dato_il: c.dato_il });
+      const mail = componiMail(m, a, { dato_il: c.dato_il });
       if (!(await sql`insert into invii (consenso_id, oggetto) values (${c.id}, ${mail.oggetto}) on conflict do nothing returning giorno`).length) throw new Rifiuto("Oggi hai già scritto a questa attività.", 409);
       const r = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: { Authorization: `Bearer ${chiave}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ from: `${m.nome.replace(/[<>"\r\n]/g, "")} <${m.mittente}>`, to: [c.email], reply_to: m.email, subject: mail.oggetto, html: mail.html, text: mail.testo, attachments: [{ filename: "analisi-del-sito.pdf", content: pdf }] }),
+        body: JSON.stringify({ from: `${m.nome.replace(/[<>"\r\n]/g, "")} <${m.mittente}>`, to: [c.email], reply_to: m.email, subject: mail.oggetto, html: mail.html, text: mail.testo, attachments: [{ filename: "analisi.pdf", content: pdf }] }),
         signal: AbortSignal.timeout(20_000),
       });
       if (!r.ok) throw new Rifiuto(`La mail non è partita: ${(await r.json().catch(() => ({}))).message ?? r.status}`, 502);
@@ -215,14 +240,14 @@ const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
 
   impostazioni: (_, { dentro, env }) =>
     dentro(async (sql) => ({
-      ...(await sql`select nome, telefono, email, mittente, link, limite_usd from impostazioni`)[0],
+      ...(await sql`select nome, telefono, presentazione, email, mittente, link, limite_usd from impostazioni`)[0],
       collegati: { dataforseo: Boolean(env("DATAFORSEO_LOGIN") && env("DATAFORSEO_PASSWORD")), resend: Boolean(env("DATAFORSEO_RESEND_KEY")) },
     })),
 
   salva_impostazioni: (d, { dentro }) =>
     dentro(async (sql) => {
-      const campo = (k: string) => (d[k] === "" ? "" : testo(d, k));
-      const m = { nome: campo("nome"), telefono: campo("telefono"), email: campo("email"), mittente: campo("mittente"), link: campo("link"), limite_usd: Number(d.limite_usd) };
+      const campo = (k: string) => (d[k] === "" ? "" : testo(d, k, 300));
+      const m = { nome: campo("nome"), telefono: campo("telefono"), presentazione: campo("presentazione"), email: campo("email"), mittente: campo("mittente"), link: campo("link"), limite_usd: Number(d.limite_usd) };
       for (const k of ["email", "mittente"] as const) if (m[k] && !EMAIL.test(m[k])) throw new Rifiuto("Uno dei due indirizzi email non è valido.");
       if (m.link && !/^https:\/\/[^\s"<>]+\.[^\s"<>]+$/.test(m.link)) throw new Rifiuto("Il link del pulsante deve iniziare con https://");
       if (!(m.limite_usd >= 0 && m.limite_usd <= 1000)) throw new Rifiuto("Il limite di spesa va da 0 a 1000 dollari.");

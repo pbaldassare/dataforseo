@@ -16,6 +16,7 @@ create table dataforseo.impostazioni (
   unica boolean primary key default true check (unica),
   nome text not null default '',
   telefono text not null default '',
+  presentazione text not null default '',
   email text not null default '',
   mittente text not null default '',
   link text not null default '',
@@ -74,10 +75,13 @@ create index on dataforseo.ricerche (parola, tipo, creata_il desc);
 create table dataforseo.consensi (
   id bigint generated always as identity primary key,
   attivita_id text not null references dataforseo.attivita,
-  email text not null,
+  -- Vale solo per il canale indicato: email, WhatsApp o tutti e due.
+  email text,
+  cellulare text,
   come text not null,
   dato_il date not null check (dato_il <= current_date),
-  revocato_il date
+  revocato_il date,
+  check (email is not null or cellulare is not null)
 );
 create index on dataforseo.consensi (attivita_id);
 
@@ -88,10 +92,19 @@ create table dataforseo.invii (
   primary key (consenso_id, giorno)
 );
 
+-- A che punto è il contatto con ogni attività. Senza riga = da contattare. Sta fuori da «attivita» perché l'importazione la riscrive.
+create table dataforseo.contatti (
+  attivita_id text primary key references dataforseo.attivita,
+  stato text not null check (stato in ('da_contattare', 'contattata', 'interessata', 'cliente', 'no')),
+  note text not null default '',
+  richiamo date,
+  aggiornato_il timestamptz not null default now()
+);
+
 -- Nessun permesso di cancellare.
 grant select on all tables in schema dataforseo to dataforseo_app;
-grant insert on dataforseo.analisi, dataforseo.ricerche, dataforseo.consensi, dataforseo.invii to dataforseo_app;
-grant update on dataforseo.analisi, dataforseo.ricerche, dataforseo.impostazioni to dataforseo_app;
+grant insert on dataforseo.analisi, dataforseo.ricerche, dataforseo.consensi, dataforseo.invii, dataforseo.contatti to dataforseo_app;
+grant update on dataforseo.analisi, dataforseo.ricerche, dataforseo.impostazioni, dataforseo.contatti to dataforseo_app;
 grant update (stato_sito, cellulare_sito, email_sito) on dataforseo.attivita to dataforseo_app;
 grant update (revocato_il) on dataforseo.consensi to dataforseo_app;
 
@@ -102,6 +115,7 @@ alter table dataforseo.analisi enable row level security;
 alter table dataforseo.ricerche enable row level security;
 alter table dataforseo.consensi enable row level security;
 alter table dataforseo.invii enable row level security;
+alter table dataforseo.contatti enable row level security;
 create policy app on dataforseo.amministratori for select to dataforseo_app using (true);
 create policy app on dataforseo.impostazioni to dataforseo_app using (true) with check (true);
 create policy app on dataforseo.attivita to dataforseo_app using (true) with check (true);
@@ -109,3 +123,4 @@ create policy app on dataforseo.analisi to dataforseo_app using (true) with chec
 create policy app on dataforseo.ricerche to dataforseo_app using (true) with check (true);
 create policy app on dataforseo.consensi to dataforseo_app using (true) with check (true);
 create policy app on dataforseo.invii to dataforseo_app using (true) with check (true);
+create policy app on dataforseo.contatti to dataforseo_app using (true) with check (true);
