@@ -1,0 +1,315 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check, ChevronDown, Download, Mail, Minus, RefreshCw, X } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import { Link, useParams } from "react-router-dom";
+import { toast } from "sonner";
+import { Attesa, Bottone, Campo, Finestra, giudizio, Percorso, Pillola, Sezione, useTitolo, Voto } from "../components/ui.tsx";
+import { chiama, type Scheda, type Visibilita } from "../lib/api.ts";
+import { data as giorno, maiuscola, numero, telefono } from "../lib/formato.ts";
+import { creaReport, scarica } from "../report/crea.tsx";
+import { statoSito } from "./ElencoAttivita.tsx";
+import { AREE, CONTROLLI, problemi, riempi, type Area, type Esiti } from "../../supabase/functions/_shared/controlli.ts";
+import { NOMI } from "../../supabase/functions/_shared/dataforseo.ts";
+import { componiMail, mancanti } from "../../supabase/functions/_shared/mail.ts";
+
+const AREE_ID: Area[] = ["seo", "geo", "aeo"];
+
+export default function SchedaAttivita() {
+  const { id = "" } = useParams();
+  const cache = useQueryClient();
+  const { data: s, error, refetch } = useQuery({ queryKey: ["scheda", id], queryFn: () => chiama<Scheda>("scheda", { id }) });
+  const [finestra, setFinestra] = useState<"consenso" | "mail" | null>(null);
+  useTitolo(s?.attivita.nome);
+  const aggiorna = () => Promise.all([cache.invalidateQueries({ queryKey: ["scheda", id] }), cache.invalidateQueries({ queryKey: ["elenco"] })]);
+  const onError = (e: Error) => toast.error(e.message);
+
+  const analizza = useMutation({
+    mutationFn: () => chiama<{ motivo: string | null }>("analizza", { id }),
+    onSuccess: ({ motivo }) => {
+      if (motivo) toast.warning(motivo);
+      else toast.success("Sito riletto: i voti sono aggiornati.");
+      return aggiorna();
+    },
+    onError,
+  });
+  const report = useMutation({
+    mutationFn: async () => scarica(await creaReport(s!), s!.attivita.nome),
+    onSuccess: () => mancanti(s!.impostazioni).length && toast.warning("Nel report mancano i tuoi contatti: completa le impostazioni."),
+    onError,
+  });
+  const revoca = useMutation({ mutationFn: () => chiama("revoca", { id }), onSuccess: () => (toast.success("Consenso revocato: non si può più scrivere."), aggiorna()), onError });
+
+  if (!s) return <Attesa errore={error} riprova={refetch} />;
+  const a = s.attivita, perche = statoSito(a), consenso = s.consensi.find((c) => !c.revocato_il);
+
+  return (
+    <>
+      <Percorso da={{ nome: "Attività", a: "/attivita" }} qui={a.nome} />
+      <header className="riquadro mb-6 px-6 py-5">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <h1 className="min-w-0 break-words text-[26px] font-bold leading-tight">{a.nome}</h1>
+          <div className="flex flex-wrap gap-1.5">
+            <Pillola>{a.settore}</Pillola>
+            {perche && <Pillola tono={perche[0]}>{perche[1]}</Pillola>}
+            {consenso && <Pillola tono="ok">Consenso dato</Pillola>}
+          </div>
+        </div>
+        <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-muted-foreground">
+          {a.categoria && <span>{maiuscola(a.categoria)}</span>}
+          <span>{[a.indirizzo, a.comune].filter(Boolean).join(", ")}</span>
+          {[...new Set([a.telefono, a.cellulare, a.cellulare_sito])].map((t) => t && <a key={t} href={`tel:${t}`} className="link">{telefono(t)}</a>)}
+          {[...new Set([a.email_sito, a.email])].map((e) => e && <span key={e} className="break-all text-foreground">{e}</span>)}
+          {a.sito && (
+            <a href={`https://${a.sito}`} target="_blank" rel="noreferrer" className="link break-all">
+              {a.sito}
+            </a>
+          )}
+        </div>
+      </header>
+
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="min-w-0 space-y-6">
+          {a.controlli ? <Analisi a={a} esiti={a.controlli} /> : (
+            <div className="riquadro px-6 py-10 text-center">
+              <p className="font-medium">{a.sito ? (a.catena ? "Il sito è di una catena o di un portale" : (a.stato_sito ?? "Sito ancora da analizzare")) : "Questa attività non ha un sito"}</p>
+              <p className="mx-auto mt-1 max-w-md text-muted-foreground">{a.sito ? (a.catena ? "Non dice nulla su questa sede, quindi non viene analizzato." : "Senza leggere il sito non si possono dare voti. Puoi riprovare.") : "Nella mappa non risulta nessun sito proprio: si può proporre di crearlo."}</p>
+              {a.sito && !a.catena && <Bottone variante="bordo" className="mt-4" attesa={analizza.isPending} onClick={() => analizza.mutate()}>Riprova a leggerlo</Bottone>}
+            </div>
+          )}
+          <Visibile v={s.visibilita} />
+        </div>
+
+        <aside className="space-y-6">
+          {a.controlli && (
+            <Sezione titolo="Report">
+              <p className="mb-4 text-muted-foreground">Due pagine con voti, problemi e rimedi. Sito letto il {giorno(a.giorno!)}.</p>
+              <div className="grid gap-2">
+                <Bottone attesa={report.isPending} onClick={() => report.mutate()}>
+                  {!report.isPending && <Download aria-hidden className="h-4 w-4" />} Scarica il PDF
+                </Bottone>
+                <Bottone variante="bordo" attesa={analizza.isPending} onClick={() => analizza.mutate()}>
+                  {!analizza.isPending && <RefreshCw aria-hidden className="h-4 w-4" />} Rileggi il sito
+                </Bottone>
+              </div>
+            </Sezione>
+          )}
+          <Sezione titolo="Consenso">
+            {consenso ? (
+              <>
+                <p className="break-words font-medium">{consenso.email}</p>
+                <p className="mt-1 break-words text-muted-foreground">
+                  Dato il {giorno(consenso.dato_il)}. {consenso.come}
+                </p>
+                <div className="mt-4 grid gap-2">
+                  <Bottone disabled={!a.controlli} onClick={() => setFinestra("mail")}>
+                    <Mail aria-hidden className="h-4 w-4" /> Prepara la mail
+                  </Bottone>
+                  <Bottone variante="pericolo" attesa={revoca.isPending} onClick={() => confirm("Revocare il consenso? Non si potrà più scrivere a questa attività.") && revoca.mutate()}>
+                    Revoca il consenso
+                  </Bottone>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="mb-4 text-muted-foreground">Per legge la mail con il report parte solo dopo il consenso, anche verso le aziende.</p>
+                <Bottone variante="bordo" className="w-full" onClick={() => setFinestra("consenso")}>
+                  Registra il consenso
+                </Bottone>
+              </>
+            )}
+          </Sezione>
+          {s.invii.length > 0 && (
+            <Sezione titolo="Mail inviate">
+              <ul className="space-y-3">
+                {s.invii.map((i) => (
+                  <li key={i.giorno + i.email}>
+                    <p className="font-medium">{giorno(i.giorno)}</p>
+                    <p className="break-words text-[13px] text-muted-foreground">{i.oggetto}, a {i.email}</p>
+                  </li>
+                ))}
+              </ul>
+            </Sezione>
+          )}
+        </aside>
+      </div>
+      {finestra === "consenso" && <NuovoConsenso id={id} chiudi={() => setFinestra(null)} fatto={aggiorna} />}
+      {finestra === "mail" && consenso && <Spedisci s={s} consenso={consenso} chiudi={() => setFinestra(null)} fatto={aggiorna} />}
+    </>
+  );
+}
+
+function Analisi({ a, esiti }: { a: Scheda["attivita"]; esiti: Esiti }) {
+  const tre = problemi(esiti);
+  return (
+    <>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {AREE_ID.map((k) => {
+          const [tono, parola] = giudizio(a[k]!);
+          return (
+            <div key={k} className="riquadro px-5 py-4">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h2 className="etichetta">{AREE[k].nome}</h2>
+                <Pillola tono={tono}>{parola}</Pillola>
+              </div>
+              <Voto valore={a[k]} grande />
+              <p className="mt-3 text-[12px] text-muted-foreground">{maiuscola(AREE[k].spiegazione)}</p>
+            </div>
+          );
+        })}
+      </div>
+      <Sezione titolo="Da sistemare per prime">
+        {tre.length ? (
+          <ol className="space-y-5">
+            {tre.map((p, i) => (
+              <li key={p.id} className="flex gap-4">
+                <span aria-hidden className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted text-[13px] font-semibold">
+                  {i + 1}
+                </span>
+                <div className="min-w-0 space-y-1">
+                  <h3 className="text-[15px] font-semibold">{p.problema}</h3>
+                  {esiti[p.id].nota && <p className="break-words text-[13px] text-muted-foreground">{esiti[p.id].nota}</p>}
+                  <p>{riempi(p.perche, a)}</p>
+                  <p>
+                    <b className="font-medium">Che cosa fare:</b> {riempi(p.rimedio, a)}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p>Tutti i controlli sono superati.</p>
+        )}
+      </Sezione>
+      <Sezione titolo="Tutti i controlli" piatta>
+        {AREE_ID.map((k) => {
+          const voci = CONTROLLI.filter((c) => c.area === k), contano = voci.filter((c) => esiti[c.id]?.ok != null);
+          return (
+            <details key={k} className="group border-b last:border-b-0">
+              <summary className="flex cursor-pointer items-center gap-3 px-6 py-3.5 hover:bg-muted/40">
+                <span className="font-medium">{AREE[k].nome}</span>
+                <span className="text-muted-foreground">
+                  {contano.filter((c) => esiti[c.id].ok).length} superati su {contano.length}
+                </span>
+                <ChevronDown aria-hidden className="ml-auto h-4 w-4 text-muted-foreground transition-transform group-open:rotate-180" />
+              </summary>
+              <ul className="divide-y border-t">
+                {voci.map((c) => {
+                  const e = esiti[c.id] ?? { ok: null };
+                  const [Icona, tono, esito] = e.ok ? ([Check, "ok", "Superato"] as const) : e.ok === false ? ([X, "problema", "Da sistemare"] as const) : ([Minus, "neutro", "Non verificabile"] as const);
+                  return (
+                    <li key={c.id} className="flex items-start gap-3 px-6 py-3">
+                      <Icona aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                      <div className="min-w-0 flex-1">
+                        <p>{c.titolo}</p>
+                        {e.nota && <p className="break-words text-[13px] text-muted-foreground">{e.nota}</p>}
+                      </div>
+                      <Pillola tono={tono}>{esito}</Pillola>
+                    </li>
+                  );
+                })}
+              </ul>
+            </details>
+          );
+        })}
+      </Sezione>
+    </>
+  );
+}
+
+/** Una riga per motore: posto, voto e recensioni, oppure che non compare. */
+export function dove(v: Visibilita) {
+  return v.ricerche.flatMap(({ tipo, suoi, totale }) => {
+    const suo = suoi.find((r) => !r.ai), stelle = suo?.stelle ? `, ${suo.stelle.toLocaleString("it-IT")} stelle con ${numero(suo.recensioni ?? 0)} recensioni` : "";
+    if (tipo === "chatgpt") return [{ nome: NOMI[tipo], ok: Boolean(suo), testo: suo ? "Citata nella risposta" : "Non citata nella risposta" }];
+    const riga = { nome: NOMI[tipo], ok: Boolean(suo), testo: suo ? `${suo.posto}° posto ${tipo === "google" ? "nella prima pagina" : `su ${totale}`}${stelle}` : `Non compare nei primi ${totale} risultati` };
+    return tipo === "google" && suoi.some((r) => r.ai) ? [riga, { nome: "Risposta AI di Google", ok: true, testo: "Citata tra le fonti" }] : [riga];
+  });
+}
+
+function Visibile({ v }: { v: Visibilita }) {
+  const righe = dove(v), primi = v.ricerche.find((r) => r.tipo === "mappa")?.primi ?? [];
+  return (
+    <Sezione titolo="Dove compare">
+      {!righe.length ? (
+        <p className="text-muted-foreground">
+          {v.parola ? <>Nessuna ricerca fatta per «{v.parola}». Si fa dalla pagina <Link to="/ricerche" className="link">Ricerche</Link> e vale per tutta la categoria.</> : "Manca la categoria: non si sa che cosa cercare."}
+        </p>
+      ) : (
+        <>
+          <p className="mb-3 text-muted-foreground">
+            Cercando «{v.parola}»{v.volume != null && `, circa ${numero(v.volume)} ricerche al mese`}.
+          </p>
+          <dl className="divide-y">
+            {righe.map((r) => (
+              <div key={r.nome} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                <dt className="font-medium">{r.nome}</dt>
+                <dd><Pillola tono={r.ok ? "ok" : "attenzione"}>{r.testo}</Pillola></dd>
+              </div>
+            ))}
+          </dl>
+          {primi.length > 0 && <p className="mt-3 text-[13px] text-muted-foreground">Prime su Google Maps: {primi.map((r) => r.nome).join(", ")}.</p>}
+        </>
+      )}
+    </Sezione>
+  );
+}
+
+function NuovoConsenso({ id, chiudi, fatto }: { id: string; chiudi: () => void; fatto: () => unknown }) {
+  const oggi = new Date().toLocaleDateString("sv-SE");
+  const salva = useMutation({ mutationFn: (d: object) => chiama("consenso", { id, ...d }), onSuccess: () => (toast.success("Consenso registrato."), chiudi(), fatto()) });
+  return (
+    <Finestra titolo="Registra il consenso" chiudi={chiudi}>
+      <form className="space-y-4" onSubmit={(e: FormEvent<HTMLFormElement>) => (e.preventDefault(), salva.mutate(Object.fromEntries(new FormData(e.currentTarget))))}>
+        <p className="text-muted-foreground">Vale una richiesta scritta, un modulo firmato o una casella spuntata da loro. Non vale un indirizzo trovato sul web.</p>
+        <Campo label="Email che ha dato il consenso">{(p) => <input {...p} name="email" type="email" autoComplete="off" required className="campo" />}</Campo>
+        <Campo label="Come l'ha dato" aiuto="È la tua prova: scrivi chi, dove e dov'è conservato.">
+          {(p) => <textarea {...p} name="come" required minLength={10} maxLength={500} rows={3} placeholder="Modulo firmato in negozio dalla titolare, foto nella cartella Consensi" className="campo h-auto py-2" />}
+        </Campo>
+        <Campo label="Quando">{(p) => <input {...p} name="dato_il" type="date" required defaultValue={oggi} max={oggi} className="campo" />}</Campo>
+        {salva.error && <p role="alert" className="text-destructive">{salva.error.message}</p>}
+        <div className="flex justify-end gap-2">
+          <Bottone variante="bordo" onClick={chiudi}>Annulla</Bottone>
+          <Bottone type="submit" attesa={salva.isPending}>Salva il consenso</Bottone>
+        </div>
+      </form>
+    </Finestra>
+  );
+}
+
+const inBase64 = (b: Blob) =>
+  new Promise<string>((ok, no) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result).split(",")[1]);
+    r.onerror = () => no(new Error("Report non leggibile."));
+    r.readAsDataURL(b);
+  });
+
+function Spedisci({ s, consenso, chiudi, fatto }: { s: Scheda; consenso: Scheda["consensi"][number]; chiudi: () => void; fatto: () => unknown }) {
+  const a = s.attivita, manca = mancanti(s.impostazioni);
+  const mail = componiMail(s.impostazioni, { nome: a.nome, comune: a.comune, categoria: a.categoria, sito: a.sito!, voti: a as Record<Area, number>, esiti: a.controlli! }, consenso);
+  const invia = useMutation({ mutationFn: async () => chiama("invia", { id: a.id, pdf: await inBase64(await creaReport(s)) }), onSuccess: () => (toast.success(`Mail inviata a ${consenso.email}.`), chiudi(), fatto()) });
+  return (
+    <Finestra titolo="Mail con il report" chiudi={chiudi} larga>
+      <dl className="mb-4 grid gap-x-6 gap-y-1 sm:grid-cols-[auto_1fr]">
+        <dt className="text-muted-foreground">A</dt>
+        <dd className="break-words font-medium">{consenso.email}</dd>
+        <dt className="text-muted-foreground">Oggetto</dt>
+        <dd className="break-words font-medium">{mail.oggetto}</dd>
+        <dt className="text-muted-foreground">Allegato</dt>
+        <dd>Il report in PDF</dd>
+      </dl>
+      <iframe title="Anteprima della mail" sandbox="" srcDoc={mail.html} className="h-[50dvh] w-full rounded-lg border" />
+      {manca.length > 0 && (
+        <p role="alert" className="mt-4 rounded-lg border border-warning/40 bg-warning/10 px-4 py-3">
+          Per inviarla manca: {manca.join(", ")}. <Link to="/impostazioni" className="link">Completa le impostazioni</Link>
+        </p>
+      )}
+      {s.invii[0] && <p className="mt-4 text-muted-foreground">Ultima mail inviata il {giorno(s.invii[0].giorno)}.</p>}
+      {invia.error && <p role="alert" className="mt-4 text-destructive">{invia.error.message}</p>}
+      <div className="mt-5 flex flex-wrap justify-end gap-2">
+        <Bottone variante="bordo" onClick={chiudi}>Annulla</Bottone>
+        <Bottone disabled={manca.length > 0} attesa={invia.isPending} onClick={() => invia.mutate()}>Invia la mail</Bottone>
+      </div>
+    </Finestra>
+  );
+}

@@ -1,0 +1,259 @@
+// L'unica porta verso i dati. Per ogni richiesta: chi sei, sei abilitato, poi l'azione.
+import type postgres from "postgres";
+import { estraneo, leggi, recapiti, valuta } from "../_shared/analisi.ts";
+import { voto } from "../_shared/controlli.ts";
+import { abbina, type Conosciuta, leggiRisultati, NOMI, parola, PREZZI, richiesta, type Risultato, type Tipo } from "../_shared/dataforseo.ts";
+import { componiMail, mancanti, type Mittente } from "../_shared/mail.ts";
+
+/** Date come testo e numeri come numeri; niente comandi preparati, per i collegamenti condivisi. */
+export const OPZIONI = {
+  prepare: false,
+  fetch_types: false,
+  onnotice: () => {},
+  types: {
+    giorno: { to: 1082, from: [1082], serialize: (x: string) => x, parse: (x: string) => x },
+    numero: { to: 1700, from: [1700, 20], serialize: String, parse: Number },
+  },
+};
+
+type Dati = Record<string, unknown>;
+type Sql = postgres.TransactionSql;
+interface Ambiente {
+  sql: postgres.Sql;
+  env: (nome: string) => string | undefined;
+}
+interface Contesto extends Pick<Ambiente, "env"> {
+  dentro: <T>(f: (sql: Sql) => Promise<T>) => Promise<T>;
+}
+
+/** Errore da mostrare a chi usa l'app. */
+class Rifiuto extends Error {
+  stato: number;
+  constructor(messaggio: string, stato = 400) {
+    super(messaggio);
+    this.stato = stato;
+  }
+}
+
+const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type" };
+const EMAIL = /^[^\s@<>",;]+@[^\s@<>",;]+\.[a-z]{2,}$/i;
+
+function testo(d: Dati, campo: string, massimo = 200) {
+  const v = d[campo];
+  if (typeof v !== "string" || !v.trim() || v.length > massimo) throw new Rifiuto(`Valore mancante o troppo lungo: ${campo}.`);
+  return v.trim();
+}
+
+/** Login e password API stanno nei segreti della funzione. */
+function credenziali({ env }: Contesto) {
+  const login = env("DATAFORSEO_LOGIN"), password = env("DATAFORSEO_PASSWORD");
+  if (!login || !password) throw new Rifiuto("DataForSEO non è ancora collegato: mancano login e password API.", 409);
+  return `Basic ${btoa(`${login}:${password}`)}`;
+}
+
+async function dataforseo(c: Contesto, percorso: string, corpo?: Dati) {
+  const r = await fetch(`https://api.dataforseo.com/v3/${percorso}`, {
+    method: corpo ? "POST" : "GET",
+    headers: { Authorization: credenziali(c), "Content-Type": "application/json" },
+    body: corpo && JSON.stringify([corpo]),
+    signal: AbortSignal.timeout(130_000),
+  });
+  const j = await r.json(), t = j.tasks?.[0] ?? j;
+  return { codice: Number(t.status_code), messaggio: String(t.status_message ?? ""), costo: Number(t.cost ?? 0), result: t.result ?? null };
+}
+
+function spiega(codice: number, messaggio: string) {
+  if (codice === 40104) return "DataForSEO chiede di verificare l'account: controlla la loro mail.";
+  if (codice >= 40100 && codice < 40200) return "DataForSEO rifiuta login o password API: controlla i due segreti.";
+  if (codice >= 40200 && codice < 40300) return "Il credito DataForSEO è finito: va ricaricato sul loro sito.";
+  return `DataForSEO non ha risposto bene: ${messaggio}`;
+}
+
+const spesoQuestoMese = async (sql: Sql) => (await sql`select coalesce(sum(costo), 0) as speso from ricerche where creata_il >= date_trunc('month', now())`)[0].speso as number;
+
+const attivitaPer = async (sql: Sql, id: string) => {
+  const [a] = await sql`
+    select a.*, u.giorno, u.seo, u.geo, u.aeo, u.controlli from attivita a
+    left join ultime_analisi u on u.attivita_id = a.id where a.id = ${id}`;
+  if (!a) throw new Rifiuto("Attività non trovata.", 404);
+  return a;
+};
+
+const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
+  elenco: (_, { dentro }) =>
+    dentro((sql) => sql`
+      select a.id, a.nome, a.comune, a.settore, a.categoria, a.indirizzo, a.telefono, coalesce(a.cellulare, a.cellulare_sito) as cellulare, coalesce(a.email_sito, a.email) as email, a.sito, a.stato_sito, a.catena, a.lat, a.lon, u.seo, u.geo, u.aeo,
+        exists (select from consensi c where c.attivita_id = a.id and c.revocato_il is null) as consenso,
+        (select max(i.giorno) from invii i join consensi c on c.id = i.consenso_id where c.attivita_id = a.id) as inviata
+      from attivita a left join ultime_analisi u on u.attivita_id = a.id order by a.nome`),
+
+  scheda: (d, { dentro }) =>
+    dentro(async (sql) => {
+      const attivita = await attivitaPer(sql, testo(d, "id"));
+      const chiave = attivita.categoria ? parola(attivita.categoria, attivita.comune) : "";
+      const ultime = await sql`select distinct on (tipo) tipo, creata_il, risultati from ricerche where parola = ${chiave} and risultati is not null order by tipo, creata_il desc`;
+      const [volumi] = await sql`select v->'volume' as volume from ricerche, jsonb_array_elements(risultati) v where tipo = 'volumi' and v->>'parola' = ${chiave} order by creata_il desc limit 1`;
+      return {
+        attivita,
+        storia: await sql`select giorno, seo, geo, aeo from analisi where attivita_id = ${attivita.id} order by giorno`,
+        consensi: await sql`select id, email, come, dato_il, revocato_il from consensi where attivita_id = ${attivita.id} order by id desc`,
+        invii: await sql`select i.giorno, i.oggetto, c.email from invii i join consensi c on c.id = i.consenso_id where c.attivita_id = ${attivita.id} order by i.giorno desc`,
+        visibilita: {
+          parola: chiave,
+          volume: volumi?.volume ?? null,
+          ricerche: ultime.map(({ tipo, creata_il, risultati }) => ({
+            tipo,
+            creata_il,
+            totale: (risultati as Risultato[]).filter((r) => !r.ai).length,
+            suoi: (risultati as Risultato[]).filter((r) => r.attivita === attivita.id),
+            primi: (risultati as Risultato[]).filter((r) => !r.ai).slice(0, 3),
+          })),
+        },
+        impostazioni: (await sql`select nome, telefono, email, mittente, link from impostazioni`)[0],
+      };
+    }),
+
+  async analizza(d, { dentro }) {
+    const id = testo(d, "id");
+    const a = await dentro((sql) => attivitaPer(sql, id));
+    if (!a.sito || a.catena) throw new Rifiuto("Questa attività non ha un sito proprio da analizzare.");
+    const pagina = await leggi(a.sito);
+    const motivo = "motivo" in pagina ? pagina.motivo : estraneo(pagina, a as unknown as Conosciuta);
+    const { email, cellulare } = motivo || "motivo" in pagina ? { email: null, cellulare: null } : recapiti(pagina);
+    return dentro(async (sql) => {
+      await sql`update attivita set stato_sito = ${motivo ?? "Analizzato"}, email_sito = ${email}, cellulare_sito = ${cellulare} where id = ${id}`;
+      if (motivo || "motivo" in pagina) return { motivo };
+      const controlli = valuta(pagina, a.settore), [seo, geo, aeo] = (["seo", "geo", "aeo"] as const).map((x) => voto(controlli, x));
+      await sql`insert into analisi (attivita_id, seo, geo, aeo, controlli) values (${id}, ${seo}, ${geo}, ${aeo}, ${sql.json(controlli)})
+        on conflict (attivita_id, giorno) do update set seo = excluded.seo, geo = excluded.geo, aeo = excluded.aeo, controlli = excluded.controlli`;
+      return { motivo: null };
+    });
+  },
+
+  ricerche: (_, { dentro, env }) =>
+    dentro(async (sql) => ({
+      collegato: Boolean(env("DATAFORSEO_LOGIN") && env("DATAFORSEO_PASSWORD")),
+      speso: await spesoQuestoMese(sql),
+      limite: (await sql`select limite_usd from impostazioni`)[0].limite_usd,
+      categorie: await sql`select comune, categoria, min(settore) as settore, count(*)::int as attivita from attivita where categoria is not null group by 1, 2 order by 4 desc, 2`,
+      ultime: await sql`select distinct on (parola, tipo) parola, tipo, creata_il, risultati from ricerche where risultati is not null order by parola, tipo, creata_il desc`,
+    })),
+
+  async credito(_, c) {
+    const r = await dataforseo(c, "appendix/user_data");
+    if (r.codice !== 20000) throw new Rifiuto(spiega(r.codice, r.messaggio), 502);
+    return { credito: r.result?.[0]?.money?.balance ?? null };
+  },
+
+  async cerca(d, c) {
+    const tipo = testo(d, "tipo") as Tipo, comune = testo(d, "comune");
+    if (!Object.hasOwn(PREZZI, tipo)) throw new Rifiuto("Tipo di ricerca sconosciuto.");
+    credenziali(c);
+    const { parole, centro, nuova } = await c.dentro(async (sql) => {
+      const categorie = await sql`select categoria from attivita where categoria is not null and comune = ${comune} group by 1 order by count(*) desc`;
+      const parole = categorie.filter((x) => tipo === "volumi" || x.categoria === d.categoria).map((x) => parola(x.categoria, comune));
+      if (!parole.length) throw new Rifiuto("Comune o categoria sconosciuti.");
+      const [centro] = await sql<{ lat: number; lon: number }[]>`select avg(lat) as lat, avg(lon) as lon from attivita where comune = ${comune}`;
+      const chiave = tipo === "volumi" ? parola("tutte", comune) : parole[0];
+      if ((await sql`select from ricerche where parola = ${chiave} and tipo = ${tipo} and risultati is not null and creata_il > now() - interval '7 days'`).length) return { parole, centro, nuova: null };
+      // Riga bloccata: due ricerche insieme fanno i conti una dopo l'altra.
+      const [{ limite_usd }] = await sql`select limite_usd from impostazioni for update`;
+      const speso = await spesoQuestoMese(sql);
+      if (speso + PREZZI[tipo] > limite_usd) throw new Rifiuto(`Limite del mese raggiunto: spesi ${speso.toFixed(3)} dollari su ${limite_usd}. Puoi alzarlo nelle impostazioni.`, 409);
+      return { parole, centro, nuova: (await sql`insert into ricerche (tipo, parola, costo) values (${tipo}, ${chiave}, ${PREZZI[tipo]}) returning id`)[0].id as number };
+    });
+    if (!nuova) return { nuova: false };
+    // Se la risposta non arriva, la riga resta con il costo previsto: DataForSEO potrebbe averla addebitata.
+    const r = await dataforseo(c, ...richiesta(tipo, parole, centro));
+    const risultati = r.codice === 20000 ? leggiRisultati(tipo, r.result) : null;
+    await c.dentro(async (sql) => {
+      const letti = risultati && tipo !== "volumi" ? abbina(risultati as Risultato[], await sql<Conosciuta[]>`select id, nome, telefono, cellulare, sito, catena, lat, lon from attivita order by comune <> ${comune}`) : risultati;
+      await sql`update ricerche set costo = ${r.costo}, risultati = ${letti ? sql.json(letti as never) : null} where id = ${nuova}`;
+    });
+    if (!risultati) throw new Rifiuto(spiega(r.codice, r.messaggio), 502);
+    return { nuova: true, costo: r.costo, nome: NOMI[tipo] };
+  },
+
+  consenso: (d, { dentro }) =>
+    dentro(async (sql) => {
+      const id = testo(d, "id"), email = testo(d, "email"), come = testo(d, "come", 500), dato = testo(d, "dato_il", 10);
+      if (!EMAIL.test(email)) throw new Rifiuto("L'indirizzo email non è valido.");
+      if (come.length < 10) throw new Rifiuto("Scrivi come e dove è stato dato il consenso: è la tua prova.");
+      const d0 = new Date(dato); // un giorno che non esiste (31 febbraio) cambierebbe data
+      if (Number.isNaN(+d0) || d0.toISOString().slice(0, 10) !== dato || (await sql`select ${dato}::date > current_date as futura`)[0].futura) throw new Rifiuto("La data del consenso non è valida.");
+      await attivitaPer(sql, id);
+      if ((await sql`select from consensi where attivita_id = ${id} and revocato_il is null`).length) throw new Rifiuto("C'è già un consenso valido per questa attività.", 409);
+      await sql`insert into consensi (attivita_id, email, come, dato_il) values (${id}, ${email}, ${come}, ${dato})`;
+    }),
+
+  revoca: (d, { dentro }) => dentro((sql) => sql`update consensi set revocato_il = current_date where attivita_id = ${testo(d, "id")} and revocato_il is null`.then(() => undefined)),
+
+  async invia(d, { dentro, env }) {
+    const id = testo(d, "id"), pdf = testo(d, "pdf", 6_000_000);
+    if (!/^JVBERi0[A-Za-z0-9+/]+=*$/.test(pdf)) throw new Rifiuto("Il report allegato non è un PDF.");
+    const chiave = env("DATAFORSEO_RESEND_KEY");
+    // Tutto in una transazione: se la mail non parte, l'invio non resta segnato.
+    await dentro(async (sql) => {
+      const [c] = await sql`select id, email, dato_il from consensi where attivita_id = ${id} and revocato_il is null for update`;
+      if (!c) throw new Rifiuto("Manca il consenso: senza, la mail non può partire.", 409);
+      const a = await attivitaPer(sql, id);
+      if (!a.controlli) throw new Rifiuto("Prima va analizzato il sito.", 409);
+      const [m] = await sql<Mittente[]>`select nome, telefono, email, mittente, link from impostazioni`;
+      if (mancanti(m).length) throw new Rifiuto(`Completa le impostazioni: manca ${mancanti(m).join(", ")}.`, 409);
+      if (!chiave) throw new Rifiuto("La posta non è ancora collegata: manca la chiave di Resend.", 409);
+      const mail = componiMail(m, { nome: a.nome, comune: a.comune, categoria: a.categoria, sito: a.sito, voti: { seo: a.seo, geo: a.geo, aeo: a.aeo }, esiti: a.controlli }, { dato_il: c.dato_il });
+      if (!(await sql`insert into invii (consenso_id, oggetto) values (${c.id}, ${mail.oggetto}) on conflict do nothing returning giorno`).length) throw new Rifiuto("Oggi hai già scritto a questa attività.", 409);
+      const r = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${chiave}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ from: `${m.nome.replace(/[<>"\r\n]/g, "")} <${m.mittente}>`, to: [c.email], reply_to: m.email, subject: mail.oggetto, html: mail.html, text: mail.testo, attachments: [{ filename: "analisi-del-sito.pdf", content: pdf }] }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!r.ok) throw new Rifiuto(`La mail non è partita: ${(await r.json().catch(() => ({}))).message ?? r.status}`, 502);
+    });
+  },
+
+  impostazioni: (_, { dentro, env }) =>
+    dentro(async (sql) => ({
+      ...(await sql`select nome, telefono, email, mittente, link, limite_usd from impostazioni`)[0],
+      collegati: { dataforseo: Boolean(env("DATAFORSEO_LOGIN") && env("DATAFORSEO_PASSWORD")), resend: Boolean(env("DATAFORSEO_RESEND_KEY")) },
+    })),
+
+  salva_impostazioni: (d, { dentro }) =>
+    dentro(async (sql) => {
+      const campo = (k: string) => (d[k] === "" ? "" : testo(d, k));
+      const m = { nome: campo("nome"), telefono: campo("telefono"), email: campo("email"), mittente: campo("mittente"), link: campo("link"), limite_usd: Number(d.limite_usd) };
+      for (const k of ["email", "mittente"] as const) if (m[k] && !EMAIL.test(m[k])) throw new Rifiuto("Uno dei due indirizzi email non è valido.");
+      if (m.link && !/^https:\/\/[^\s"<>]+\.[^\s"<>]+$/.test(m.link)) throw new Rifiuto("Il link del pulsante deve iniziare con https://");
+      if (!(m.limite_usd >= 0 && m.limite_usd <= 1000)) throw new Rifiuto("Il limite di spesa va da 0 a 1000 dollari.");
+      await sql`update impostazioni set ${sql(m)}`;
+    }),
+};
+
+export async function gestisci(richiesta: Request, { sql, env }: Ambiente): Promise<Response> {
+  const rispondi = (corpo: unknown, stato = 200) => new Response(JSON.stringify(corpo ?? {}), { status: stato, headers: { ...CORS, "Content-Type": "application/json" } });
+  if (richiesta.method === "OPTIONS") return new Response(null, { headers: CORS });
+  // Ruolo che vede solo questo schema: vale per la singola transazione.
+  const dentro: Contesto["dentro"] = (f) =>
+    sql.begin(async (t) => {
+      await t`set local role dataforseo_app`;
+      await t`set local search_path = dataforseo`;
+      await t`set local timezone = 'Europe/Rome'`;
+      return f(t);
+    }) as never;
+  try {
+    const autorizzazione = richiesta.headers.get("Authorization") ?? "";
+    if (richiesta.method !== "POST" || !/^Bearer .+/.test(autorizzazione)) throw new Rifiuto("Devi accedere.", 401);
+    const utente = await fetch(`${env("SUPABASE_URL")}/auth/v1/user`, { headers: { Authorization: autorizzazione, apikey: richiesta.headers.get("apikey") ?? env("SUPABASE_ANON_KEY") ?? "" }, signal: AbortSignal.timeout(10_000) });
+    const { id } = utente.ok ? await utente.json() : { id: null };
+    if (!id) throw new Rifiuto("Accesso scaduto: entra di nuovo.", 401);
+    if (!(await dentro((t) => t`select from amministratori where utente = ${id}`)).length) throw new Rifiuto("Questo account non è abilitato.", 403);
+    const { azione, ...dati } = await richiesta.json().catch(() => ({}));
+    if (!Object.hasOwn(azioni, String(azione))) throw new Rifiuto("Azione sconosciuta.", 404);
+    return rispondi(await azioni[azione](dati, { dentro, env }));
+  } catch (e) {
+    if (e instanceof Rifiuto) return rispondi({ errore: e.message }, e.stato);
+    console.error(e);
+    return rispondi({ errore: "Qualcosa non ha funzionato. Riprova tra poco." }, 500);
+  }
+}

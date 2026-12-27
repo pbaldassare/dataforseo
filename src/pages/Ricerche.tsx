@@ -1,0 +1,185 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useDeferredValue, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
+import { toast } from "sonner";
+import { Attesa, Bottone, cx, Finestra, Intestazione, Riquadro, Sezione } from "../components/ui.tsx";
+import { chiama, type Ricerche as Dati } from "../lib/api.ts";
+import { data as giorno, dollari, normalizza, numero } from "../lib/formato.ts";
+import { Pagine } from "./ElencoAttivita.tsx";
+import { NOMI, parola, PREZZI, type Risultato, type Tipo, type Volume } from "../../supabase/functions/_shared/dataforseo.ts";
+
+const MOTORI = ["mappa", "google", "chatgpt"] as const;
+const PER_PAGINA = 25;
+const progetto = new URL(import.meta.env.VITE_SUPABASE_URL).hostname.split(".")[0];
+
+/** Dove si incollano le chiavi: le scrive chi usa l'app, non passano mai da qui. */
+export const Segreti = ({ children }: { children: ReactNode }) => (
+  <a href={`https://supabase.com/dashboard/project/${progetto}/functions/secrets`} target="_blank" rel="noreferrer" className="link">
+    {children}
+  </a>
+);
+
+export function ComeCollegare() {
+  return (
+    <ol className="list-decimal space-y-1 pl-5">
+      <li>
+        Crea l'account su{" "}
+        <a href="https://app.dataforseo.com/register" target="_blank" rel="noreferrer" className="link">
+          DataForSEO
+        </a>
+        : non c'è nulla da scaricare, è un servizio online.
+      </li>
+      <li>
+        Copia login e password API da{" "}
+        <a href="https://app.dataforseo.com/api-access" target="_blank" rel="noreferrer" className="link">
+          API Access
+        </a>
+        : la password API è diversa da quella con cui entri.
+      </li>
+      <li>
+        Incollali nei <Segreti>segreti di Supabase</Segreti> con i nomi <code>DATAFORSEO_LOGIN</code> e <code>DATAFORSEO_PASSWORD</code>.
+      </li>
+    </ol>
+  );
+}
+
+export default function Ricerche() {
+  const cache = useQueryClient();
+  const { data, error, refetch } = useQuery({ queryKey: ["ricerche"], queryFn: () => chiama<Dati>("ricerche") });
+  const [q, setQ] = useState(""), filtro = useDeferredValue(normalizza(q.trim()));
+  const [pagina, setPagina] = useState(1);
+  const [scelto, setScelto] = useState<string>();
+  const [aperta, setAperta] = useState<string>();
+  const cerca = useMutation({
+    mutationFn: (d: { tipo: Tipo; comune: string; categoria?: string }) => chiama<{ nuova: boolean; costo?: number }>("cerca", d),
+    onSuccess: (r) => {
+      toast.success(r.nuova ? `Fatto: spesi ${dollari(r.costo!)}.` : "C'era già una ricerca di questa settimana: nessuna spesa.");
+      return cache.invalidateQueries();
+    },
+    onError: (e) => (toast.error(e.message), void cache.invalidateQueries({ queryKey: ["ricerche"] })),
+  });
+  const credito = useMutation({ mutationFn: () => chiama<{ credito: number | null }>("credito"), onError: (e) => toast.error(e.message) });
+  if (!data) return <Attesa errore={error} riprova={refetch} />;
+
+  const ultima = (chiave: string, tipo: Tipo) => data.ultime.find((u) => u.parola === chiave && u.tipo === tipo);
+  const comuni = [...new Set(data.categorie.map((c) => c.comune))].sort(), comune = scelto ?? comuni[0];
+  const volumi = new Map((ultima(parola("tutte", comune), "volumi")?.risultati as Volume[] | undefined)?.map((v) => [v.parola, v.volume]));
+  const righe = data.categorie.filter((c) => c.comune === comune && (!filtro || normalizza(c.categoria + " " + c.settore).includes(filtro)));
+  const pagine = Math.max(1, Math.ceil(righe.length / PER_PAGINA)), qui = Math.min(pagina, pagine);
+  const inCorso = (tipo: Tipo, categoria?: string) => cerca.isPending && cerca.variables.tipo === tipo && cerca.variables.comune === comune && cerca.variables.categoria === categoria;
+
+  return (
+    <>
+      <Intestazione titolo="Ricerche" sotto="Chi esce su Google, Google Maps e ChatGPT. Una ricerca vale per tutte le attività di quella categoria nel comune." />
+      {!data.collegato && (
+        <section aria-label="Collegare DataForSEO" className="mb-6 rounded-xl border border-warning/40 bg-warning/10 px-6 py-5">
+          <h2 className="mb-2 text-[17px] font-semibold">DataForSEO non è ancora collegato</h2>
+          <ComeCollegare />
+        </section>
+      )}
+      <div className="mb-6 grid gap-3 sm:grid-cols-3">
+        <Riquadro nome="Speso questo mese" valore={dollari(data.speso)} />
+        <Riquadro nome="Limite del mese" valore={dollari(data.limite)} nota={<>Oltre, le ricerche si fermano. <Link to="/impostazioni" className="link">Cambia</Link></>} />
+        <Riquadro
+          nome="Credito DataForSEO"
+          valore={credito.data?.credito != null ? dollari(credito.data.credito) : "—"}
+          nota={data.collegato && <button type="button" className="link" disabled={credito.isPending} onClick={() => credito.mutate()}>{credito.isPending ? "Controllo…" : "Controlla adesso, è gratis"}</button>}
+        />
+      </div>
+      <Sezione
+        titolo="Che cosa cercano le persone"
+        piatta
+        azioni={
+          <Bottone variante="bordo" disabled={!data.collegato} attesa={inCorso("volumi")} onClick={() => cerca.mutate({ tipo: "volumi", comune })}>
+            {NOMI.volumi} per tutte · {dollari(PREZZI.volumi)}
+          </Bottone>
+        }
+      >
+        <div className="flex flex-wrap gap-3 border-b px-6 py-3">
+          <select aria-label="Comune" value={comune} onChange={(e) => (setScelto(e.target.value), setPagina(1))} className="campo max-w-60">
+            {comuni.map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </select>
+          <input type="search" aria-label="Cerca una categoria" placeholder="Cerca una categoria…" value={q} onChange={(e) => (setQ(e.target.value), setPagina(1))} className="campo max-w-sm" />
+        </div>
+        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Ricerche per categoria">
+          <table className="w-full min-w-[820px]">
+            <thead className="bg-muted text-left">
+              <tr className="[&>th]:px-3 [&>th]:py-3 first:[&>th]:pl-6">
+                <th scope="col" className="etichetta">Ricerca</th>
+                <th scope="col" className="etichetta text-right">Attività</th>
+                <th scope="col" className="etichetta text-right">Al mese</th>
+                {MOTORI.map((m) => <th key={m} scope="col" className="etichetta">{NOMI[m]}</th>)}
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {righe.slice((qui - 1) * PER_PAGINA, qui * PER_PAGINA).map(({ categoria, attivita }) => {
+                const chiave = parola(categoria, comune), fatte = MOTORI.some((m) => ultima(chiave, m)), volume = volumi.get(chiave);
+                return (
+                  <tr key={categoria} className="[&>*]:px-3 [&>*]:py-2.5 first:[&>*]:pl-6">
+                    <th scope="row" className="text-left font-normal">
+                      {fatte ? <button type="button" className="link text-left" onClick={() => setAperta(chiave)}>{chiave}</button> : chiave}
+                    </th>
+                    <td className="text-right tabular-nums">{numero(attivita)}</td>
+                    <td className="text-right tabular-nums">{volume == null ? "—" : numero(volume)}</td>
+                    {MOTORI.map((tipo) => {
+                      const u = ultima(chiave, tipo);
+                      return (
+                        <td key={tipo}>
+                          {u && <span className="block text-[13px] text-muted-foreground">Fatta il {giorno(u.creata_il)}</span>}
+                          {(!u || Date.now() - Date.parse(u.creata_il) > 7 * 864e5) && (
+                            <Bottone variante="bordo" className="h-9 px-3 text-[13px]" disabled={!data.collegato || cerca.isPending} attesa={inCorso(tipo, categoria)} aria-label={`Cerca ${chiave} su ${NOMI[tipo]}`} onClick={() => cerca.mutate({ tipo, comune, categoria })}>
+                              {u ? "Rifai" : "Cerca"} · {dollari(PREZZI[tipo])}
+                            </Bottone>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {!righe.length && <p className="px-6 py-10 text-center text-muted-foreground">Nessuna categoria con questo nome.</p>}
+        </div>
+      </Sezione>
+      {righe.length > 0 && <Pagine pagina={qui} pagine={pagine} totale={righe.length} per={PER_PAGINA} vai={setPagina} />}
+      {aperta && <Risultati chiave={aperta} dati={data} chiudi={() => setAperta(undefined)} />}
+    </>
+  );
+}
+
+function Risultati({ chiave, dati, chiudi }: { chiave: string; dati: Dati; chiudi: () => void }) {
+  return (
+    <Finestra titolo={chiave} chiudi={chiudi} larga>
+      <div className="space-y-6">
+        {MOTORI.map((tipo) => {
+          const u = dati.ultime.find((x) => x.parola === chiave && x.tipo === tipo), righe = (u?.risultati ?? []) as Risultato[];
+          if (!u) return null;
+          return (
+            <section key={tipo}>
+              <h2 className="mb-2 font-semibold">
+                {NOMI[tipo]} <span className="font-normal text-muted-foreground">il {giorno(u.creata_il)}</span>
+              </h2>
+              {!righe.length && <p className="text-muted-foreground">Nessun risultato.</p>}
+              <ol className="divide-y rounded-lg border">
+                {righe.slice(0, 20).map((r, i) => (
+                  <li key={i} className={cx("flex items-baseline gap-3 px-4 py-2", r.attivita && "bg-primary/5")}>
+                    <span className="w-6 shrink-0 text-right tabular-nums text-muted-foreground">{r.posto}</span>
+                    <span className="min-w-0 flex-1 break-words">
+                      {r.attivita ? <Link to={`/attivita/${encodeURIComponent(r.attivita)}`} className="link">{r.nome}</Link> : r.nome}
+                      <span className="block text-[12px] text-muted-foreground">{[r.ai && "Fonte della risposta AI", r.dominio].filter(Boolean).join(" · ")}</span>
+                    </span>
+                    {r.stelle != null && <span className="shrink-0 text-[13px] tabular-nums">{r.stelle.toLocaleString("it-IT")} stelle, {numero(r.recensioni ?? 0)} recensioni</span>}
+                  </li>
+                ))}
+              </ol>
+              {righe.length > 20 && <p className="mt-2 text-[12px] text-muted-foreground">Primi 20 di {numero(righe.length)}.</p>}
+            </section>
+          );
+        })}
+      </div>
+    </Finestra>
+  );
+}

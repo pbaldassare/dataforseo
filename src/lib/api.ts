@@ -1,0 +1,60 @@
+import { createClient } from "@supabase/supabase-js";
+import type { Area, Esiti } from "../../supabase/functions/_shared/controlli.ts";
+import type { Risultato, Tipo, Volume } from "../../supabase/functions/_shared/dataforseo.ts";
+import type { Mittente } from "../../supabase/functions/_shared/mail.ts";
+
+export const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_KEY, { auth: { storageKey: "dataforseo" } });
+
+/** Unica porta verso i dati: la funzione «dataforseo». Gli errori arrivano già scritti per chi legge. */
+export async function chiama<T = void>(azione: string, dati: object = {}): Promise<T> {
+  const { data, error } = await supabase.functions.invoke("dataforseo", { body: { azione, ...dati } });
+  if (error) {
+    const corpo = await error.context?.json?.().catch(() => null);
+    throw new Error(corpo?.errore ?? "Connessione non riuscita. Riprova.");
+  }
+  return data;
+}
+
+type Voti = Record<Area, number | null>;
+export interface Attivita extends Voti {
+  id: string;
+  nome: string;
+  comune: string;
+  settore: string;
+  categoria: string | null;
+  indirizzo: string | null;
+  telefono: string | null;
+  cellulare: string | null;
+  email: string | null;
+  sito: string | null;
+  stato_sito: string | null;
+  catena: boolean;
+  lat: number;
+  lon: number;
+  consenso: boolean;
+  inviata: string | null;
+}
+export interface Visibilita {
+  parola: string;
+  volume: number | null;
+  ricerche: { tipo: Tipo; creata_il: string; totale: number; suoi: Risultato[]; primi: Risultato[] }[];
+}
+export interface Scheda {
+  attivita: Omit<Attivita, "consenso" | "inviata"> & { cellulare_sito: string | null; email_sito: string | null; giorno: string | null; controlli: Esiti | null };
+  storia: ({ giorno: string } & Record<Area, number>)[];
+  consensi: { id: number; email: string; come: string; dato_il: string; revocato_il: string | null }[];
+  invii: { giorno: string; oggetto: string; email: string }[];
+  visibilita: Visibilita;
+  impostazioni: Mittente;
+}
+export interface Ricerche {
+  collegato: boolean;
+  speso: number;
+  limite: number;
+  categorie: { comune: string; categoria: string; settore: string; attivita: number }[];
+  ultime: { parola: string; tipo: Tipo; creata_il: string; risultati: (Risultato | Volume)[] }[];
+}
+export interface Impostazioni extends Mittente {
+  limite_usd: number;
+  collegati: { dataforseo: boolean; resend: boolean };
+}

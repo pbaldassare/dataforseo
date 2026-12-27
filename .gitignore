@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dati/
+.env*
+!.env.example
+.DS_Store
+.claude/
+supabase/.temp/

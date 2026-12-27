@@ -1,0 +1,129 @@
+# /// script
+# requires-python = ">=3.9"
+# dependencies = ["duckdb", "shapely", "overturemaps"]
+# ///
+"""Porta nel database le attività dei comuni scelti, prese da Overture Maps.
+
+    uv run scripts/importa.py            mostra che cosa caricherebbe
+    uv run scripts/importa.py --carica   scrive nel database
+
+Le attività già presenti vengono aggiornate; analisi, consensi e invii restano.
+Per altri comuni: aggiungerli a COMUNI, allargare il RIQUADRO e cancellare dati/*.parquet.
+"""
+import base64, collections, json, pathlib, re, subprocess, sys, tempfile, urllib.parse
+
+import duckdb, shapely
+
+COMUNI, RIQUADRO = ["Desenzano del Garda", "Sirmione", "Peschiera del Garda", "Lonato del Garda"], "10.38,45.36,10.78,45.52"
+RADICE = pathlib.Path(__file__).resolve().parent.parent
+DATI = RADICE / "dati"
+
+SETTORI = {"food_and_drink": "Ristorazione e bar", "lodging": "Alloggi", "shopping": "Negozi", "health_care": "Salute",
+           "lifestyle_services": "Bellezza e benessere", "services_and_business": "Servizi e imprese",
+           "travel_and_transportation": "Auto, viaggi e trasporti", "sports_and_recreation": "Sport e tempo libero",
+           "arts_and_entertainment": "Arte e intrattenimento", "education": "Istruzione",
+           "real_estate_service": "Immobiliare", "financial_service": "Finanza e assicurazioni", "legal_service": "Studi legali",
+           "home_service": "Casa ed edilizia", "building_or_construction_service": "Casa ed edilizia"}
+NON_ATTIVITA = {"geographic_entities", "community_and_government", "cultural_and_historic"}
+# Portali e social: non sono il sito dell'attività.
+PORTALI = re.compile(r"(^|\.)(instagram|facebook|fb|youtube|linktr|airbnb|booking|paginegialle|wikipedia|tripadvisor|bit|amzn|google|goo|gmaps|itplaces|wa|"
+                     r"whatsapp|parkopedia|radicalstorage|tiktok|linkedin|t|twitter|x|vrbo|inpost|poste|thefork|treatwell|miodottore|subito|soccerbook)\.\w+$|desenzano\.brescia|(^|\.)comune\.")
+# Siti nazionali: non dicono nulla sulla sede locale. L'elenco si allunga a mano.
+CATENE = re.compile(r"^(stores?|negozi|shop|agenzie|locator|promozioni|landing)\.|(^|\.)(" + "|".join(map(re.escape, (RADICE / "scripts/catene.txt").read_text().split())) + ")$")
+
+CATEGORIE = {}
+for voce in (RADICE / "scripts/categorie.txt").read_text().replace("\n", ";").split(";"):
+    if voce.strip():
+        inglese, italiano = voce.strip().split("=", 1)
+        CATEGORIE[inglese] = italiano.split("@") + [None] if "@" not in italiano else italiano.split("@")
+
+
+def dominio(url):
+    host = urllib.parse.urlparse(url if "//" in url else "http://" + url).netloc.lower().split(":")[0]
+    return host[4:] if host.startswith("www.") else host
+
+
+def sito(url, nome):
+    """(indirizzo del sito, è di una catena o di un portale) oppure None."""
+    d = dominio(url)
+    if "." not in d or PORTALI.search(d):
+        return None
+    percorso = urllib.parse.urlparse(url if "//" in url else "http://" + url).path.strip("/")
+    if d.endswith("wixsite.com"):
+        return (d + "/" + percorso.split("/")[0]).rstrip("/"), False
+    interno = percorso and not re.fullmatch(r"(it|en|de|ita|it-it|home|index\.\w+|it/home|home\.\w+)", percorso)
+    lettere = re.sub(r"\W", "", d.rsplit(".", 1)[0])
+    simile = any(p in lettere for p in re.findall(r"[a-z0-9]{4,}", nome.lower()))
+    return d, bool(CATENE.search(d) or (interno and not simile))
+
+
+def telefoni(elenco):
+    puliti = ["+39" + n if not n.startswith("+") else n for n in (re.sub(r"[^\d+]", "", t).removeprefix("0039") for t in elenco) if len(n) > 5]
+    mobile = [n for n in puliti if re.fullmatch(r"\+393\d{8,9}", n)]
+    fisso = [n for n in puliti if n not in mobile]
+    return (fisso or [None])[0], (mobile or [None])[0]
+
+
+def comune(r, confini):
+    """Il comune scritto nell'indirizzo; se manca o è un altro paese, quello in cui cade il punto."""
+    scritto = re.sub(r"\W", "", (r["paese"] or "").lower())
+    return next((c for c in COMUNI if scritto and scritto in (re.sub(r"\W", "", c.lower()), c.split()[0].lower())), None) or next((c for c in COMUNI if r["punto"].within(confini[c])), None)
+
+
+def leggi():
+    for tipo, file in (("place", "places"), ("division_area", "areas")):
+        if not (DATI / f"{file}.parquet").exists():
+            subprocess.run(["overturemaps", "download", f"--bbox={RIQUADRO}", "-f", "geoparquet", f"--type={tipo}", "-o", str(DATI / f"{file}.parquet")], check=True)
+    db = duckdb.connect()
+    confini = {c: shapely.from_wkb(bytes(db.execute("select geometry from read_parquet(?) where names.primary = ? and subtype = 'locality'", [str(DATI / "areas.parquet"), c]).fetchone()[0])) for c in COMUNI}
+    righe = db.execute("""select id, geometry, names.primary nome, websites siti, phones telefoni, emails, confidence affidabilita, operating_status stato,
+        taxonomy.hierarchy gerarchia, addresses[1].freeform indirizzo, addresses[1].locality paese, brand.names.primary marchio, sources[1].dataset fonte from read_parquet(?)""", [str(DATI / "places.parquet")])
+    colonne = [c[0] for c in righe.description]
+    gruppi = collections.defaultdict(list)
+    for r in (dict(zip(colonne, v)) for v in righe.fetchall()):
+        r["punto"] = shapely.from_wkb(bytes(r["geometry"]))
+        r["comune"] = comune(r, confini)
+        chiave = re.sub(r"\W|_", "", (r["nome"] or "").lower())
+        if chiave and r["comune"] and r["stato"] not in ("permanently_closed", "temporarily_closed") and (r["gerarchia"] or [""])[0] not in NON_ATTIVITA:
+            gruppi[r["comune"], chiave].append(r)
+    # Nello stesso comune lo stesso nome compare in più schede: vince la più affidabile, le altre completano i dati mancanti.
+    for schede in gruppi.values():
+        schede.sort(key=lambda r: -(r["affidabilita"] or 0))
+        prima, gerarchia = schede[0], next((r["gerarchia"] for r in schede if r["gerarchia"]), None)
+        inglese = gerarchia[-1].replace("_", " ") if gerarchia else None
+        if inglese and inglese not in CATEGORIE:
+            print("da tradurre in categorie.txt:", inglese, "|", prima["nome"])
+        categoria, spostato = CATEGORIE.get(inglese, (None, None))
+        if categoria == "-":
+            continue
+        settore = spostato or (next((SETTORI[g] for g in reversed(gerarchia[:2]) if g in SETTORI), "Altro") if gerarchia else "Altro")
+        indirizzo_sito = next((s for r in schede for w in r["siti"] or [] if (s := sito(w, prima["nome"]))), (None, False))
+        fisso, mobile = telefoni([t for r in schede for t in r["telefoni"] or []])
+        yield {"id": prima["id"], "nome": prima["nome"].strip(), "comune": prima["comune"], "settore": settore, "categoria": categoria,
+               "indirizzo": next((i for r in schede if (i := (r["indirizzo"] or "").strip(" ,"))), None), "telefono": fisso, "cellulare": mobile,
+               "email": next((e.strip().lower() for r in schede for e in r["emails"] or [] if re.fullmatch(r"[\w.+-]+@[\w-]+(\.[\w-]+)+", e.strip()) and not PORTALI.search(e.split("@")[1].strip().lower())), None),
+               "sito": indirizzo_sito[0], "catena": indirizzo_sito[1] or any(r["marchio"] for r in schede),
+               "lat": round(prima["punto"].y, 6), "lon": round(prima["punto"].x, 6), "affidabilita": round(prima["affidabilita"] or 0, 2), "fonte": prima["fonte"]}
+
+
+def sql(query, dati):
+    """I dati viaggiano in base64: nessun testo preso da fuori può diventare un comando SQL."""
+    codice = base64.b64encode(json.dumps(dati).encode()).decode()
+    ref = re.search(r"https://(\w+)\.supabase\.co", (RADICE / ".env.local").read_text())[1]
+    with tempfile.NamedTemporaryFile("w", suffix=".sql") as f:
+        f.write(query.replace(":dati", f"convert_from(decode('{codice}', 'base64'), 'utf8')::jsonb"))
+        f.flush()
+        subprocess.run(["supabase", "db", "query", "--linked", "--project-ref", ref, "--agent", "no", "-f", f.name], check=True, stdout=subprocess.DEVNULL)
+
+
+if __name__ == "__main__":
+    righe = list(leggi())
+    print(len(righe), "attività;", sum(bool(r["sito"]) for r in righe), "con sito;", sum(r["catena"] for r in righe), "di catene o portali;", sum(bool(r["cellulare"]) for r in righe), "con cellulare;", sum(bool(r["email"]) for r in righe), "con email")
+    for campo in ("comune", "settore"):
+        print(*(f"{n:5} {nome}" for nome, n in collections.Counter(r[campo] for r in righe).most_common()), sep="\n")
+    if "--carica" in sys.argv:
+        campi = [c for c in righe[0] if c != "id"]
+        for i in range(0, len(righe), 700):
+            sql("insert into dataforseo.attivita select * from jsonb_populate_recordset(null::dataforseo.attivita, :dati) on conflict (id) do update set "
+                + ", ".join(f"{c} = excluded.{c}" for c in campi if c != "sito") + ", sito = coalesce(excluded.sito, attivita.sito)", righe[i:i + 700])
+            print("caricate", min(i + 700, len(righe)))
