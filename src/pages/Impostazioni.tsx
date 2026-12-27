@@ -34,6 +34,19 @@ export default function Impostazioni() {
           <Sezione titolo="DataForSEO" azioni={<Stato ok={data.collegati.dataforseo} />}>
             {data.collegati.dataforseo ? <p>Le ricerche su Google, Maps e ChatGPT sono attive.</p> : <ComeCollegare />}
           </Sezione>
+          <Sezione titolo="Velocità dei siti" azioni={<Stato ok={data.collegati.pagespeed} />}>
+            {data.collegati.pagespeed ? (
+              <p>Quando rileggi un sito dalla sua scheda, Google ne misura la velocità da telefono. Può volerci un minuto.</p>
+            ) : (
+              <p>
+                Crea una chiave API dalla guida di{" "}
+                <a href="https://developers.google.com/speed/docs/insights/v5/get-started" target="_blank" rel="noreferrer" className="link">
+                  Google PageSpeed
+                </a>{" "}
+                e incollala nei <Segreti>segreti di Supabase</Segreti> con il nome <code>DATAFORSEO_PAGESPEED_KEY</code>. Senza, la velocità resta fuori dal voto.
+              </p>
+            )}
+          </Sezione>
           <Sezione titolo="Posta" azioni={<Stato ok={data.collegati.resend} />}>
             {data.collegati.resend ? (
               <p>La mail con il report si può inviare a chi ha dato il consenso.</p>

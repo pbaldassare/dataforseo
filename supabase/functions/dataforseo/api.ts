@@ -1,6 +1,6 @@
 // L'unica porta verso i dati. Per ogni richiesta: chi sei, sei abilitato, poi l'azione.
 import type postgres from "postgres";
-import { estraneo, leggi, recapiti, valuta } from "../_shared/analisi.ts";
+import { estraneo, leggi, recapiti, valuta, velocita } from "../_shared/analisi.ts";
 import { voto } from "../_shared/controlli.ts";
 import { abbina, type Conosciuta, leggiRisultati, NOMI, parola, PREZZI, richiesta, type Risultato, type Tipo } from "../_shared/dataforseo.ts";
 import { componiMail, mancanti, type Mittente } from "../_shared/mail.ts";
@@ -125,20 +125,23 @@ const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
       };
     }),
 
-  async analizza(d, { dentro }) {
+  async analizza(d, { dentro, env }) {
     const id = testo(d, "id");
     const a = await dentro((sql) => attivitaPer(sql, id));
     if (!a.sito || a.catena) throw new Rifiuto("Questa attività non ha un sito proprio da analizzare.");
     const pagina = await leggi(a.sito);
     const motivo = "motivo" in pagina ? pagina.motivo : estraneo(pagina, a as unknown as Conosciuta);
     const { email, cellulare } = motivo || "motivo" in pagina ? { email: null, cellulare: null } : recapiti(pagina);
+    const chiave = env("DATAFORSEO_PAGESPEED_KEY");
+    // Se Google non risponde i voti si danno lo stesso, senza la velocità.
+    const veloce = chiave && !motivo && !("motivo" in pagina) ? await velocita(pagina.url, chiave).catch((e) => (console.error(String(e).replaceAll(chiave, "…")), null)) : undefined;
     return dentro(async (sql) => {
       await sql`update attivita set stato_sito = ${motivo ?? "Analizzato"}, email_sito = ${email}, cellulare_sito = ${cellulare} where id = ${id}`;
       if (motivo || "motivo" in pagina) return { motivo };
-      const controlli = valuta(pagina, a.settore), [seo, geo, aeo] = (["seo", "geo", "aeo"] as const).map((x) => voto(controlli, x));
+      const controlli = { ...valuta(pagina, a.settore), ...(veloce && { velocita: veloce }) }, [seo, geo, aeo] = (["seo", "geo", "aeo"] as const).map((x) => voto(controlli, x));
       await sql`insert into analisi (attivita_id, seo, geo, aeo, controlli) values (${id}, ${seo}, ${geo}, ${aeo}, ${sql.json(controlli)})
         on conflict (attivita_id, giorno) do update set seo = excluded.seo, geo = excluded.geo, aeo = excluded.aeo, controlli = excluded.controlli`;
-      return { motivo: null };
+      return { motivo: null, senzaVelocita: veloce === null };
     });
   },
 
@@ -241,7 +244,7 @@ const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
   impostazioni: (_, { dentro, env }) =>
     dentro(async (sql) => ({
       ...(await sql`select nome, telefono, presentazione, email, mittente, link, limite_usd from impostazioni`)[0],
-      collegati: { dataforseo: Boolean(env("DATAFORSEO_LOGIN") && env("DATAFORSEO_PASSWORD")), resend: Boolean(env("DATAFORSEO_RESEND_KEY")) },
+      collegati: { dataforseo: Boolean(env("DATAFORSEO_LOGIN") && env("DATAFORSEO_PASSWORD")), resend: Boolean(env("DATAFORSEO_RESEND_KEY")), pagespeed: Boolean(env("DATAFORSEO_PAGESPEED_KEY")) },
     })),
 
   salva_impostazioni: (d, { dentro }) =>

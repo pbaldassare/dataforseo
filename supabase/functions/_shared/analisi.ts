@@ -6,7 +6,8 @@ import type { Esiti } from "./controlli.ts";
 const NAVIGATORE = "AnalisiSitiLocali/1.0";
 const MASSIMO = 8_000_000;
 const TURISTICI = ["Alloggi", "Ristorazione e bar", "Auto, viaggi e trasporti", "Sport e tempo libero", "Arte e intrattenimento"];
-const AI = { "OAI-SearchBot": "ChatGPT", "ChatGPT-User": "ChatGPT", PerplexityBot: "Perplexity", "Claude-SearchBot": "Claude", bingbot: "Bing e Copilot" };
+/** I programmi che decidono se il sito compare nelle risposte, non quelli che addestrano i modelli. */
+const AI = { "OAI-SearchBot": "ChatGPT", PerplexityBot: "Perplexity", "Claude-SearchBot": "Claude", bingbot: "Bing e Copilot" };
 
 export interface Pagina {
   url: string;
@@ -305,6 +306,7 @@ export function valuta(p: Pagina, settore: string): Esiti {
     mobile: { ok: seVisto(/width\s*=\s*device-width/i.test(viewport)) },
     descrizione: { ok: soloJs && !descrizione ? null : descrizione.length >= 50, nota: descrizione ? `Descrizione attuale: «${taglia(descrizione, 120)}».` : soloJs ? undefined : "La descrizione manca." },
     h1: { ok: seVisto(h1.length > 0), nota: h1[0] ? `Titolo attuale: «${taglia(h1[0])}».` : undefined },
+    velocita: { ok: null }, // la misura Google: vedi velocita()
     https: { ok: p.url.startsWith("https:") },
     sitemap: { ok: p.sitemap },
     immagini: immagini.length < 3 ? { ok: null } : { ok: senzaAlt * 2 <= immagini.length, nota: `${senzaAlt} immagini su ${immagini.length} senza descrizione.` },
@@ -322,6 +324,15 @@ export function valuta(p: Pagina, settore: string): Esiti {
     sezioni: { ok: seVisto($("h2,h3").toArray().filter((x) => scritto(x)).length >= 3) },
     telefono: { ok: seVisto(ha(/^\s*(tel|callto|whatsapp):|wa\.me|(api|web)\.whatsapp/i)) },
   };
+}
+
+/** Prova di Google su un telefono simulato. Sotto 50 su 100 Lighthouse la giudica scarsa. */
+export async function velocita(url: string, chiave: string): Promise<Esiti[string]> {
+  const r = await fetch("https://www.googleapis.com/pagespeedonline/v5/runPagespeed?" + new URLSearchParams({ url, key: chiave, strategy: "mobile", category: "performance", locale: "it" }), { signal: AbortSignal.timeout(60_000) });
+  const j = await r.json(), quota = j.lighthouseResult?.categories?.performance?.score;
+  if (typeof quota !== "number") throw new Error(`PageSpeed ${r.status}: ${j.error?.message ?? "nessun voto"}`);
+  const punti = Math.round(quota * 100), attesa = j.lighthouseResult.audits?.["largest-contentful-paint"]?.displayValue;
+  return { ok: punti >= 50, nota: `${punti} su 100 nella prova di Google${attesa ? `: il contenuto principale appare dopo ${attesa}` : ""}.` };
 }
 
 function decodeURI_(x: string) {

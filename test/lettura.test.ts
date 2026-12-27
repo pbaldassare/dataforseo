@@ -24,6 +24,19 @@ test("una pagina completa prende 10, una vuota mostra che cosa manca", () => {
   assert.deepEqual(problemi(no).map((p) => p.area), ["seo", "geo", "aeo"]);
 });
 
+test("voti: un essenziale mancato ferma a 7, una pagina nascosta a 2, i consigli non contano", () => {
+  const ok = valuta(buona, "Salute"), con = (...no: string[]) => ({ ...ok, ...Object.fromEntries(no.map((id) => [id, { ok: false }])) });
+  const voti = (e: typeof ok) => (["seo", "geo", "aeo"] as const).map((x) => voto(e, x));
+  assert.deepEqual(voti(con("localita")), [7, 10, 10]);
+  assert.deepEqual(voti(con("indicizzabile")), [2, 2, 10]);
+  assert.deepEqual(voti(con("sitemap")), [10, 10, 10]);
+  assert.deepEqual(voti(con("dati_strutturati", "domande")), [10, 9, 9]);
+  assert.equal(voto(con("velocita"), "seo"), 9);
+  // Il consiglio si racconta solo se non c'è di meglio.
+  assert.deepEqual(problemi(con("sitemap", "profili", "chi_siamo", "domande")).map((p) => p.id), ["profili", "domande", "chi_siamo"]);
+  assert.deepEqual(problemi(con("sitemap")).map((p) => p.id), ["sitemap"]);
+});
+
 test("se il testo compare solo con JavaScript non si dice che manca", () => {
   const e = valuta(pagina('<title>Hotel Sole a Desenzano</title><div id="root"></div><script src="app.js"></script>'), "Alloggi");
   assert.deepEqual([e.titolo.ok, e.testo.ok, e.h1.ok, e.contatti.ok, e.telefono.ok, e.descrizione.ok], [true, false, null, null, null, null]);

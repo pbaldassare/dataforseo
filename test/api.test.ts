@@ -76,6 +76,16 @@ test("rileggere un sito aggiorna i recapiti; quello del sito vince sulla mappa",
   assert.equal((await b.chiedi("analizza", { id: "s" })).motivo, null);
   const zeta = Object.values(await b.chiedi("elenco")).find((a: any) => a.id === "s") as any;
   assert.deepEqual([zeta.comune, zeta.email, zeta.cellulare], ["Sirmione", "info@zeta.it", "+393331234567"]);
+
+  // Velocità: solo con la chiave; se Google non risponde i voti restano.
+  const rileggi = async () => [(await b.chiedi("analizza", { id: "s" })).senzaVelocita, (await b.chiedi("scheda", { id: "s" })).attivita.controlli.velocita];
+  assert.deepEqual(await rileggi(), [false, { ok: null }]);
+  b.segreti.DATAFORSEO_PAGESPEED_KEY = "prova";
+  b.finti["www.googleapis.com"] = () => ({ lighthouseResult: { categories: { performance: { score: 0.43 } }, audits: { "largest-contentful-paint": { displayValue: "7,2 s" } } } });
+  assert.deepEqual(await rileggi(), [false, { ok: false, nota: "43 su 100 nella prova di Google: il contenuto principale appare dopo 7,2 s." }]);
+  assert.equal(new URL(b.chiamate.findLast((x) => x.url.includes("googleapis"))!.url).searchParams.get("url"), "https://zeta.it/");
+  b.finti["www.googleapis.com"] = () => new Response(JSON.stringify({ error: { message: "quota finita" } }), { status: 429 });
+  assert.deepEqual(await rileggi(), [true, { ok: null }]);
 });
 
 test("mail: parte solo con impostazioni complete e consenso valido, una volta al giorno", async () => {

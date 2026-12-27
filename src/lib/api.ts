@@ -62,5 +62,5 @@ export interface Ricerche {
 }
 export interface Impostazioni extends Mittente {
   limite_usd: number;
-  collegati: { dataforseo: boolean; resend: boolean };
+  collegati: { dataforseo: boolean; resend: boolean; pagespeed: boolean };
 }

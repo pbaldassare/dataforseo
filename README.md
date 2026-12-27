@@ -18,6 +18,23 @@ Qui c'è solo il codice. Attività, recapiti, consensi e chiavi restano nel data
 
 I voti vanno da 0 a 10. SEO: farsi trovare su Google. GEO: farsi capire e citare dalle AI. AEO: rispondere alle domande dei clienti.
 
+### Da dove vengono i voti
+
+I controlli e i pesi stanno in `supabase/functions/_shared/controlli.ts`. I pesi sono una scelta nostra, fatta seguendo le fonti ufficiali: Google non pubblica numeri. Dicono quanto è preparato il sito, non in che posizione esce.
+
+| Scelta | Perché |
+| --- | --- |
+| Pagina nascosta a Google: SEO e GEO al massimo 2 | Per comparire, anche nelle risposte AI, la pagina [deve essere indicizzata](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide) |
+| Manca un controllo essenziale: al massimo 7 | Un sito che non nomina la città non può risultare «Buono» |
+| Dati strutturati: peso 1 | Per le funzioni AI di Google [non servono](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide), restano utili per i risultati arricchiti |
+| Domande frequenti: peso 1 | Google [non mostra più](https://developers.google.com/search/updates) i risultati arricchiti per le FAQ: servono ai clienti, non alla posizione |
+| Mappa del sito: fuori dal voto | Per Google [non è obbligatoria](https://developers.google.com/search/docs/fundamentals/seo-starter-guide) |
+| Descrizione e titolo principale: peso 1 | Google usa [di solito il testo della pagina](https://developers.google.com/search/docs/fundamentals/seo-starter-guide), e i titoli non hanno un ordine o un numero ideale |
+| Velocità: peso 2 | Google [ne tiene conto](https://developers.google.com/search/docs/appearance/page-experience), ma da sola non basta. È una prova simulata, sufficiente da 50 su 100 |
+| Per ChatGPT conta `OAI-SearchBot` | È il programma che [decide la presenza](https://developers.openai.com/api/docs/bots) nelle sue ricerche |
+
+Su Google Maps contano [pertinenza, distanza e notorietà](https://support.google.com/business/answer/7091), recensioni comprese: qui non entrano nel voto.
+
 ## Installazione
 
 Servono Node 24 o successivo, [uv](https://docs.astral.sh/uv/) e la [CLI di Supabase](https://supabase.com/docs/guides/cli) con l'accesso già fatto.
@@ -57,6 +74,7 @@ Queste vanno nei segreti delle funzioni su Supabase (Edge Functions, Secrets), m
 | Segreto | Serve per |
 | --- | --- |
 | `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD` | Ricerche su Google, Google Maps e ChatGPT: [credenziali API](https://app.dataforseo.com/api-access) |
+| `DATAFORSEO_PAGESPEED_KEY` | Velocità dei siti con [Google PageSpeed](https://developers.google.com/speed/docs/insights/v5/get-started), quando si rilegge un sito dalla scheda |
 | `DATAFORSEO_RESEND_KEY` | Invio delle mail con [Resend](https://resend.com), da un dominio verificato |
 
 Senza chiavi il resto funziona. Le ricerche a pagamento si fermano al limite mensile scelto nelle impostazioni.

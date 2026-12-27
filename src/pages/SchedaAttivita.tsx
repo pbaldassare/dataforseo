@@ -30,9 +30,10 @@ export default function SchedaAttivita() {
   const onError = (e: Error) => toast.error(e.message);
 
   const analizza = useMutation({
-    mutationFn: () => chiama<{ motivo: string | null }>("analizza", { id }),
-    onSuccess: ({ motivo }) => {
+    mutationFn: () => chiama<{ motivo: string | null; senzaVelocita?: boolean }>("analizza", { id }),
+    onSuccess: ({ motivo, senzaVelocita }) => {
       if (motivo) toast.warning(motivo);
+      else if (senzaVelocita) toast.warning("Voti aggiornati, ma Google non ha misurato la velocità. Riprova più tardi o controlla la chiave.");
       else toast.success("Sito riletto: i voti sono aggiornati.");
       return aggiorna();
     },

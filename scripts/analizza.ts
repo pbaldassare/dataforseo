@@ -58,6 +58,7 @@ const analisi = attivita.flatMap((a) => {
   const { email, cellulare } = motivo || "motivo" in p ? { email: null, cellulare: null } : recapiti(p);
   stati.push({ id: a.id, sito: a.sito, stato_sito: motivo ?? "Analizzato", email_sito: email, cellulare_sito: cellulare });
   if (motivo || "motivo" in p) return [];
+  // shortcut: qui la velocità non si misura (mezzo minuto a sito); si aggiunge rileggendo il singolo sito dall'app.
   const controlli = valuta(p, a.settore);
   return [{ attivita_id: a.id, seo: voto(controlli, "seo"), geo: voto(controlli, "geo"), aeo: voto(controlli, "aeo"), controlli }];
 });

@@ -33,10 +33,10 @@ export default function Report({ s: scheda }: { s: Scheda }) {
   const esiti = a.controlli ?? {}, tre = analizzato ? problemi(esiti) : [], righe = dove(visibilita), vicini = confronto(a, scheda.vicini);
   const firma = m.nome || "Analisi del sito", oggi = data(analizzato ? a.giorno! : new Date().toLocaleDateString("sv-SE"), "long");
   const primi = senza ? visibilita.ricerche.find((r) => r.tipo === "mappa")?.primi.filter((r) => r.dominio && !NON_SITI.test(r.dominio)) ?? [] : [];
+  // Niente numero di pagina: con «render» e lineHeight insieme react-pdf 4.9 fa sparire tutto il piede.
   const Piede = () => (
     <View style={s.piede} fixed>
       <Text>{[m.nome, m.telefono, m.email].filter(Boolean).join("  ·  ")}</Text>
-      <Text render={({ pageNumber, totalPages }) => `${pageNumber} di ${totalPages}`} />
     </View>
   );
   const Invito = () => (
@@ -132,6 +132,9 @@ export default function Report({ s: scheda }: { s: Scheda }) {
           </View>
         )}
         {!analizzato && <Invito />}
+        {analizzato && <Text style={[s.tenue, { fontSize: 7.5, marginTop: 9 }]}>
+          Come nasce questo report: controlli automatici sulla sola pagina iniziale di {a.sito}, letta il {oggi}. Il voto è la quota di controlli superati, pesata per importanza: se ne manca uno essenziale non supera 7; quelli non verificabili non contano. I voti dicono quanto è preparato il sito, non in che posizione esce su Google, dove contano anche concorrenti, distanza e recensioni.
+        </Text>}
         <Piede />
       </Page>
 
@@ -156,9 +159,6 @@ export default function Report({ s: scheda }: { s: Scheda }) {
         ))}
 
         <Invito />
-        <Text style={[s.tenue, { fontSize: 7.5, marginTop: 9 }]}>
-          Come nasce questo report: controlli automatici sulla sola pagina iniziale di {a.sito}, letta il {oggi}. Il voto è la quota di controlli superati, pesata per importanza; quelli non verificabili non contano. I voti dicono quanto è preparato il sito, non in che posizione esce su Google.
-        </Text>
         <Piede />
       </Page>}
     </Document>
