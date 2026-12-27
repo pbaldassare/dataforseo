@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.9"
-# dependencies = ["duckdb", "shapely", "overturemaps"]
+# dependencies = ["duckdb", "shapely"]
 # ///
 """Porta nel database le attività dei comuni scelti, prese da Overture Maps.
 
@@ -10,7 +10,7 @@
 Le attività già presenti vengono aggiornate; analisi, consensi e invii restano.
 Per altri comuni: aggiungerli a COMUNI, allargare il RIQUADRO e cancellare dati/*.parquet.
 """
-import base64, collections, json, pathlib, re, subprocess, sys, tempfile, urllib.parse
+import base64, collections, json, pathlib, re, sys, urllib.error, urllib.parse, urllib.request
 
 import duckdb, shapely
 
@@ -29,10 +29,10 @@ NON_ATTIVITA = {"geographic_entities", "community_and_government", "cultural_and
 PORTALI = re.compile(r"(^|\.)(instagram|facebook|fb|youtube|linktr|airbnb|booking|paginegialle|wikipedia|tripadvisor|bit|amzn|google|goo|gmaps|itplaces|wa|"
                      r"whatsapp|parkopedia|radicalstorage|tiktok|linkedin|t|twitter|x|vrbo|inpost|poste|thefork|treatwell|miodottore|subito|soccerbook)\.\w+$|desenzano\.brescia|(^|\.)comune\.")
 # Siti nazionali: non dicono nulla sulla sede locale. L'elenco si allunga a mano.
-CATENE = re.compile(r"^(stores?|negozi|shop|agenzie|locator|promozioni|landing)\.|(^|\.)(" + "|".join(map(re.escape, (RADICE / "scripts/catene.txt").read_text().split())) + ")$")
+CATENE = re.compile(r"^(stores?|negozi|shop|agenzie|locator|promozioni|landing)\.|(^|\.)(" + "|".join(map(re.escape, (RADICE / "scripts/catene.txt").read_text(encoding="utf-8").split())) + ")$")
 
 CATEGORIE = {}
-for voce in (RADICE / "scripts/categorie.txt").read_text().replace("\n", ";").split(";"):
+for voce in (RADICE / "scripts/categorie.txt").read_text(encoding="utf-8").replace("\n", ";").split(";"):
     if voce.strip():
         inglese, italiano = voce.strip().split("=", 1)
         CATEGORIE[inglese] = italiano.split("@") + [None] if "@" not in italiano else italiano.split("@")
@@ -71,10 +71,15 @@ def comune(r, confini):
 
 
 def leggi():
-    for tipo, file in (("place", "places"), ("division_area", "areas")):
-        if not (DATI / f"{file}.parquet").exists():
-            subprocess.run(["overturemaps", "download", f"--bbox={RIQUADRO}", "-f", "geoparquet", f"--type={tipo}", "-o", str(DATI / f"{file}.parquet")], check=True)
+    DATI.mkdir(exist_ok=True)
     db = duckdb.connect()
+    ovest, sud, est, nord = RIQUADRO.split(",")
+    for tipo, file in (("theme=places/type=place", "places"), ("theme=divisions/type=division_area", "areas")):
+        if not (DATI / f"{file}.parquet").exists():
+            db.execute("install httpfs; load httpfs; set s3_region = 'us-west-2'")
+            ultima = db.execute(f"select max(split_part(file, '/', 5)) from glob('s3://overturemaps-us-west-2/release/*/{tipo}/*')").fetchone()[0]
+            db.execute(f"""copy (select * from read_parquet('s3://overturemaps-us-west-2/release/{ultima}/{tipo}/*')
+                where bbox.xmin <= {est} and bbox.xmax >= {ovest} and bbox.ymin <= {nord} and bbox.ymax >= {sud}) to ? (format parquet)""", [str(DATI / f"{file}.parquet")])
     confini = {c: shapely.from_wkb(bytes(db.execute("select geometry from read_parquet(?) where names.primary = ? and subtype = 'locality'", [str(DATI / "areas.parquet"), c]).fetchone()[0])) for c in COMUNI}
     righe = db.execute("""select id, geometry, names.primary nome, websites siti, phones telefoni, emails, confidence affidabilita, operating_status stato,
         taxonomy.hierarchy gerarchia, addresses[1].freeform indirizzo, addresses[1].locality paese, brand.names.primary marchio, sources[1].dataset fonte from read_parquet(?)""", [str(DATI / "places.parquet")])
@@ -109,14 +114,20 @@ def leggi():
 def sql(query, dati):
     """I dati viaggiano in base64: nessun testo preso da fuori può diventare un comando SQL."""
     codice = base64.b64encode(json.dumps(dati).encode()).decode()
-    ref = re.search(r"https://(\w+)\.supabase\.co", (RADICE / ".env.local").read_text())[1]
-    with tempfile.NamedTemporaryFile("w", suffix=".sql") as f:
-        f.write(query.replace(":dati", f"convert_from(decode('{codice}', 'base64'), 'utf8')::jsonb"))
-        f.flush()
-        subprocess.run(["supabase", "db", "query", "--linked", "--project-ref", ref, "--agent", "no", "-f", f.name], check=True, stdout=subprocess.DEVNULL)
+    env = (RADICE / ".env.local").read_text(encoding="utf-8")
+    ref, token = re.search(r"https://(\w+)\.supabase\.co", env)[1], re.search(r"^SUPABASE_ACCESS_TOKEN=(\S+)", env, re.M)
+    if not token:
+        sys.exit("Manca SUPABASE_ACCESS_TOKEN in .env.local: vedi README, Installazione.")
+    corpo = json.dumps({"query": query.replace(":dati", f"convert_from(decode('{codice}', 'base64'), 'utf8')::jsonb")}).encode()
+    richiesta = urllib.request.Request(f"https://api.supabase.com/v1/projects/{ref}/database/query", corpo, {"Authorization": f"Bearer {token[1]}", "Content-Type": "application/json"})
+    try:
+        urllib.request.urlopen(richiesta, timeout=300).close()
+    except urllib.error.HTTPError as e:
+        sys.exit(f"Supabase {e.code}: {e.read().decode()}")
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
     righe = list(leggi())
     print(len(righe), "attività;", sum(bool(r["sito"]) for r in righe), "con sito;", sum(r["catena"] for r in righe), "di catene o portali;", sum(bool(r["cellulare"]) for r in righe), "con cellulare;", sum(bool(r["email"]) for r in righe), "con email")
     for campo in ("comune", "settore"):

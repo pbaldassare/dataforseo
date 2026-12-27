@@ -7,7 +7,7 @@
     "build": "tsc --noEmit && vite build",
     "test": "node --test test/*.test.ts",
     "importa": "uv run scripts/importa.py",
-    "analizza": "UV_THREADPOOL_SIZE=64 node scripts/analizza.ts"
+    "analizza": "node scripts/analizza.ts"
   },
   "dependencies": {
     "@fontsource/lexend": "^5.3.1",

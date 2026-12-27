@@ -41,7 +41,7 @@ Servono Node 24 o successivo, [uv](https://docs.astral.sh/uv/) e la [CLI di Supa
    supabase functions deploy dataforseo --project-ref IL-TUO-PROGETTO --no-verify-jwt --use-api
    ```
 
-4. Carica le attività e analizza i siti. Senza `--carica` e `--salva` i due comandi mostrano solo che cosa farebbero:
+4. Crea un [token di accesso Supabase](https://supabase.com/dashboard/account/tokens) con una scadenza breve, limitato a questo progetto e al permesso Database in lettura e scrittura, e mettilo in `.env.local` come `SUPABASE_ACCESS_TOKEN`: lo usano solo i due comandi qui sotto. Poi carica le attività e analizza i siti. Senza `--carica` e `--salva` i due comandi mostrano solo che cosa farebbero:
 
    ```bash
    npm run importa -- --carica
@@ -52,7 +52,7 @@ Servono Node 24 o successivo, [uv](https://docs.astral.sh/uv/) e la [CLI di Supa
 
 ## Chiavi
 
-Vanno nei segreti delle funzioni su Supabase (Edge Functions, Secrets), mai in `.env.local`.
+Queste vanno nei segreti delle funzioni su Supabase (Edge Functions, Secrets), mai in `.env.local`.
 
 | Segreto | Serve per |
 | --- | --- |
