@@ -6,6 +6,8 @@ Zona attuale: Desenzano del Garda, Sirmione, Peschiera del Garda e Lonato del Ga
 
 Qui c'è solo il codice. Attività, recapiti, consensi e chiavi restano nel database o sul computer di chi lo usa.
 
+Che cosa manca: [DA-FARE.md](DA-FARE.md).
+
 ## Com'è fatto
 
 | Parte | Che cosa fa |
