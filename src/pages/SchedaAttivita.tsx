@@ -78,9 +78,9 @@ export default function SchedaAttivita() {
         <div className="min-w-0 space-y-6">
           {a.controlli ? <Analisi a={a} esiti={a.controlli} /> : (
             <div className="riquadro px-6 py-10 text-center">
-              <p className="font-medium">{a.sito ? (a.catena ? "Il sito è di una catena o di un portale" : (a.stato_sito ?? "Sito ancora da analizzare")) : "Questa attività non ha un sito"}</p>
-              <p className="mx-auto mt-1 max-w-md text-muted-foreground">{a.sito ? (a.catena ? "Non dice nulla su questa sede, quindi non viene analizzato." : "Senza leggere il sito non si possono dare voti. Puoi riprovare.") : "Nella mappa non risulta nessun sito proprio: si può proporre di crearlo."}</p>
-              {a.sito && !a.catena && <Bottone variante="bordo" className="mt-4" attesa={analizza.isPending} onClick={() => analizza.mutate()}>Riprova a leggerlo</Bottone>}
+              <p className="font-medium">{a.sito ? (a.catena ? "Il sito è di una catena o di un portale" : perche?.[1]) : "Questa attività non ha un sito"}</p>
+              <p className="mx-auto mt-1 max-w-md text-muted-foreground">{a.sito ? (a.catena ? "Non dice nulla su questa sede, quindi non viene analizzato." : "Per questo sito non ci sono voti. Puoi leggerlo adesso.") : "Nella mappa non risulta nessun sito proprio: si può proporre di crearlo."}</p>
+              {a.sito && !a.catena && <Bottone variante="bordo" className="mt-4" attesa={analizza.isPending} onClick={() => analizza.mutate()}>Leggi il sito</Bottone>}
             </div>
           )}
           <Visibile v={s.visibilita} />

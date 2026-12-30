@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { Attesa, Intestazione, Riquadro, Scelte, Sezione, Voto } from "../components/ui.tsx";
 import { chiama, type Attivita } from "../lib/api.ts";
 import { numero } from "../lib/formato.ts";
+import { daRecuperare } from "./ElencoAttivita.tsx";
 import { AREE, type Area } from "../../supabase/functions/_shared/controlli.ts";
 
 const AREE_ID = ["seo", "geo", "aeo"] as const;
@@ -45,7 +46,7 @@ export default function Panoramica() {
         <Riquadro nome="Con email" valore={elenco(conta(righe, (a) => a.email), { email: "si" })} />
         <Riquadro nome="Siti analizzati" valore={elenco(conta(righe, (a) => a.seo != null), { stato: "analizzate" })} />
         <Riquadro nome="Senza sito" valore={elenco(conta(righe, (a) => !a.sito), { stato: "senza" })} />
-        <Riquadro nome="Sito da recuperare" valore={elenco(conta(righe, (a) => a.sito && !a.catena && a.seo == null), { stato: "recuperare" })} nota="Spento, vuoto, bloccato o in costruzione" />
+        <Riquadro nome="Sito da recuperare" valore={elenco(conta(righe, daRecuperare), { stato: "recuperare" })} nota="Spento, vuoto, bloccato o in costruzione" />
         <Riquadro nome="Con consenso" valore={elenco(conta(righe, (a) => a.consenso), { stato: "consenso" })} nota="Si può scrivere solo a queste" />
       </div>
       <Sezione titolo="Settori" piatta>

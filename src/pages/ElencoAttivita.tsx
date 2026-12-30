@@ -14,11 +14,14 @@ const PER_PAGINA = 50;
 const AREE_ID = ["seo", "geo", "aeo"] as const;
 const ESEMPI = ["ristoranti a Sirmione senza sito", "hotel con email e SEO sotto 5", "dentisti con cellulare o email"];
 
+/** La lettura del sito ha trovato un problema. */
+export const daRecuperare = (a: Attivita) => a.sito && !a.catena && a.stato_sito && a.stato_sito !== "Analizzato";
+
 const STATI: [string, string, (a: Attivita) => unknown][] = [
   ["", "Tutte", () => true],
   ["analizzate", "Analizzate", (a) => a.seo != null],
   ["senza", "Senza sito", (a) => !a.sito],
-  ["recuperare", "Sito da recuperare", (a) => a.sito && !a.catena && a.seo == null],
+  ["recuperare", "Sito da recuperare", daRecuperare],
   ["consenso", "Con consenso", (a) => a.consenso],
   ["inviate", "Report inviato", (a) => a.inviata],
 ];
@@ -30,6 +33,7 @@ const daRichiamare = (a: Attivita) => a.richiamo != null && a.contatto !== "no" 
 export function statoSito(a: Pick<Attivita, "sito" | "catena" | "stato_sito" | "seo">): [Tono, string] | null {
   if (!a.sito) return ["neutro", "Nessun sito"];
   if (a.catena) return ["neutro", "Sito di una catena o di un portale"];
+  if (a.seo == null && a.stato_sito === "Analizzato") return ["neutro", "Da analizzare"];
   if (a.seo == null || a.stato_sito !== "Analizzato") return [/casinò|risponde|trovata|chiusa/.test(a.stato_sito ?? "") ? "problema" : "attenzione", a.stato_sito ?? "Da analizzare"];
   return null;
 }
