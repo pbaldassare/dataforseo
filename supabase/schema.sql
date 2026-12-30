@@ -101,6 +101,15 @@ create table dataforseo.contatti (
   aggiornato_il timestamptz not null default now()
 );
 
+-- I report fatti per ogni attività: i dati raccolti e il PDF. Si scrivono solo dal PC («npm run salva»), l'app li legge soltanto.
+create table dataforseo.report (
+  attivita_id text not null references dataforseo.attivita,
+  giorno date not null default current_date,
+  dati jsonb not null,
+  pdf bytea,
+  primary key (attivita_id, giorno)
+);
+
 -- Nessun permesso di cancellare.
 grant select on all tables in schema dataforseo to dataforseo_app;
 grant insert on dataforseo.analisi, dataforseo.ricerche, dataforseo.consensi, dataforseo.invii, dataforseo.contatti to dataforseo_app;
@@ -116,6 +125,7 @@ alter table dataforseo.ricerche enable row level security;
 alter table dataforseo.consensi enable row level security;
 alter table dataforseo.invii enable row level security;
 alter table dataforseo.contatti enable row level security;
+alter table dataforseo.report enable row level security;
 create policy app on dataforseo.amministratori for select to dataforseo_app using (true);
 create policy app on dataforseo.impostazioni to dataforseo_app using (true) with check (true);
 create policy app on dataforseo.attivita to dataforseo_app using (true) with check (true);
@@ -124,3 +134,4 @@ create policy app on dataforseo.ricerche to dataforseo_app using (true) with che
 create policy app on dataforseo.consensi to dataforseo_app using (true) with check (true);
 create policy app on dataforseo.invii to dataforseo_app using (true) with check (true);
 create policy app on dataforseo.contatti to dataforseo_app using (true) with check (true);
+create policy app on dataforseo.report for select to dataforseo_app using (true);

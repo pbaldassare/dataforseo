@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, Download, Mail, MessageCircle, Minus, RefreshCw, X } from "lucide-react";
+import { Check, ChevronDown, Download, FileText, Mail, MessageCircle, Minus, RefreshCw, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -42,6 +42,20 @@ export default function SchedaAttivita() {
   const report = useMutation({
     mutationFn: async () => scarica(await creaReport(s!), s!.attivita.nome),
     onSuccess: () => mancanti(s!.impostazioni).length && toast.warning("Nel report mancano i tuoi contatti: completa le impostazioni."),
+    onError,
+  });
+  const apri = useMutation({
+    mutationFn: async ({ del, scheda }: { del: string; scheda: Window | null }) => {
+      try {
+        const { pdf } = await chiama<{ pdf: string }>("report", { id, giorno: del });
+        const file = await (await fetch(`data:application/pdf;base64,${pdf}`)).blob();
+        if (scheda) scheda.location.href = URL.createObjectURL(file);
+        else scarica(file, s!.attivita.nome);
+      } catch (e) {
+        scheda?.close();
+        throw e;
+      }
+    },
     onError,
   });
   const revoca = useMutation({ mutationFn: () => chiama("revoca", { id }), onSuccess: () => (toast.success("Consenso revocato: non si può più scrivere."), aggiorna()), onError });
@@ -87,6 +101,18 @@ export default function SchedaAttivita() {
         </div>
 
         <aside className="space-y-6">
+          {s.report.length > 0 && (
+            <Sezione titolo="Report pronto">
+              <div className="grid gap-2">
+                {s.report.map((del) => (
+                  // La scheda si apre subito, al clic: dopo l'attesa il browser la bloccherebbe.
+                  <Bottone key={del} attesa={apri.isPending && apri.variables.del === del} onClick={() => apri.mutate({ del, scheda: window.open("") })}>
+                    {!(apri.isPending && apri.variables.del === del) && <FileText aria-hidden className="h-4 w-4" />} Apri report del {giorno(del)}
+                  </Bottone>
+                ))}
+              </div>
+            </Sezione>
+          )}
           <Sezione titolo="Contatto">
             <Segui s={s} fatto={aggiorna} />
           </Sezione>
@@ -100,7 +126,7 @@ export default function SchedaAttivita() {
             </Sezione>
           )}
           {tipo && (
-            <Sezione titolo="Report">
+            <Sezione titolo={s.report.length ? "Report automatico" : "Report"}>
               <p className="mb-4 text-muted-foreground">{REPORT[tipo]}{tipo === "analizzato" && ` Sito letto il ${giorno(a.giorno!)}.`}</p>
               <div className="grid gap-2">
                 <Bottone attesa={report.isPending} onClick={() => report.mutate()}>

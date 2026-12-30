@@ -67,8 +67,9 @@ async function dataforseo(c: Contesto, percorso: string, corpo?: Dati) {
     body: corpo && JSON.stringify([corpo]),
     signal: AbortSignal.timeout(130_000),
   });
-  const j = await r.json(), t = j.tasks?.[0] ?? j;
-  return { codice: Number(t.status_code), messaggio: String(t.status_message ?? ""), costo: Number(t.cost ?? 0), result: t.result ?? null };
+  // Può rispondere «Ok» senza nessuna ricerca dentro: non è un risultato.
+  const j = await r.json(), t = j.tasks?.[0] ?? (j.status_code === 20000 ? { status_code: 0, status_message: "risposta vuota", cost: null } : j);
+  return { codice: Number(t.status_code), messaggio: String(t.status_message ?? ""), costo: t.cost === null ? null : Number(t.cost ?? 0), result: t.result ?? null };
 }
 
 function spiega(codice: number, messaggio: string) {
@@ -110,6 +111,7 @@ const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
         vicini: (await sql`select count(*)::int as totale, count(sito)::int as con_sito from attivita where comune = ${attivita.comune} and categoria = ${attivita.categoria} and not catena`)[0],
         consensi: await sql`select id, email, cellulare, come, dato_il, revocato_il from consensi where attivita_id = ${attivita.id} order by id desc`,
         invii: await sql`select i.giorno, i.oggetto, c.email from invii i join consensi c on c.id = i.consenso_id where c.attivita_id = ${attivita.id} order by i.giorno desc`,
+        report: (await sql`select giorno from report where attivita_id = ${attivita.id} and pdf is not null order by giorno desc`).map((r) => r.giorno),
         visibilita: {
           parola: chiave,
           volume: volumi?.volume ?? null,
@@ -123,6 +125,13 @@ const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
         },
         impostazioni: (await sql`select nome, telefono, presentazione, email, mittente, link from impostazioni`)[0],
       };
+    }),
+
+  report: (d, { dentro }) =>
+    dentro(async (sql) => {
+      const [r] = await sql`select translate(encode(pdf, 'base64'), E'\\n', '') as pdf from report where attivita_id = ${testo(d, "id")} and giorno = ${giornoVero(d, "giorno")} and pdf is not null`;
+      if (!r) throw new Rifiuto("Report non trovato.", 404);
+      return { pdf: r.pdf };
     }),
 
   async analizza(d, { dentro, env }) {
@@ -178,12 +187,12 @@ const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
       return { parole, centro, nuova: (await sql`insert into ricerche (tipo, parola, costo) values (${tipo}, ${chiave}, ${PREZZI[tipo]}) returning id`)[0].id as number };
     });
     if (!nuova) return { nuova: false };
-    // Se la risposta non arriva, la riga resta con il costo previsto: DataForSEO potrebbe averla addebitata.
+    // Se la risposta non arriva o è vuota, la riga resta con il costo previsto: DataForSEO potrebbe averla addebitata.
     const r = await dataforseo(c, ...richiesta(tipo, parole, centro));
     const risultati = r.codice === 20000 ? leggiRisultati(tipo, r.result) : null;
     await c.dentro(async (sql) => {
       const letti = risultati && tipo !== "volumi" ? abbina(risultati as Risultato[], await sql<Conosciuta[]>`select id, nome, telefono, cellulare, sito, catena, lat, lon from attivita order by comune <> ${comune}`) : risultati;
-      await sql`update ricerche set costo = ${r.costo}, risultati = ${letti ? sql.json(letti as never) : null} where id = ${nuova}`;
+      await sql`update ricerche set costo = coalesce(${r.costo}::numeric, costo), risultati = ${letti ? sql.json(letti as never) : null} where id = ${nuova}`;
     });
     if (!risultati) throw new Rifiuto(spiega(r.codice, r.messaggio), 502);
     return { nuova: true, costo: r.costo, nome: NOMI[tipo] };

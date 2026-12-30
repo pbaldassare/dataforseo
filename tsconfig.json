@@ -13,5 +13,5 @@
     "skipLibCheck": true,
     "types": ["vite/client", "node"]
   },
-  "include": ["src", "supabase/functions/_shared", "supabase/functions/dataforseo/api.ts", "scripts/analizza.ts", "test"]
+  "include": ["src", "supabase/functions/_shared", "supabase/functions/dataforseo/api.ts", "scripts", "test"]
 }

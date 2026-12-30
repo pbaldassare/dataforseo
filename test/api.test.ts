@@ -69,6 +69,10 @@ test("ricerche: errore spiegato e costo vero; se la risposta non arriva resta il
   b.finti["api.dataforseo.com"] = () => { throw new Error("rete giù"); };
   assert.equal((await b.chiedi("cerca", { tipo: "chatgpt", categoria: "bar", comune: "Desenzano del Garda" })).stato, 500);
   assert.equal(Number((await riga("select sum(costo) s from dataforseo.ricerche where tipo = 'chatgpt'")).s), 0.004);
+  // «Ok» ma senza risultati: non è una ricerca riuscita, e il costo previsto resta.
+  b.finti["api.dataforseo.com"] = () => ({ status_code: 20000, status_message: "Ok.", tasks: [] });
+  assert.equal((await b.chiedi("cerca", { tipo: "chatgpt", categoria: "hotel", comune: "Desenzano del Garda" })).stato, 502);
+  assert.equal(Number((await riga("select sum(costo) s from dataforseo.ricerche where tipo = 'chatgpt' and risultati is null")).s), 0.008);
 });
 
 test("rileggere un sito aggiorna i recapiti; quello del sito vince sulla mappa", async () => {
@@ -124,6 +128,17 @@ test("mail: parte solo con impostazioni complete e consenso valido, una volta al
   await b.chiedi("revoca", { id: "a" });
   assert.match((await invia()).errore, /Manca il consenso/);
   assert.equal(spedite(), 2);
+});
+
+test("report: l'app lo apre ma non lo scrive", async () => {
+  await b.db.query("insert into dataforseo.report (attivita_id, giorno, dati, pdf) values ('a', '2026-12-30', '{}', $1), ('b', '2026-12-30', '{}', null)", [Buffer.from("%PDF-" + "x".repeat(200))]);
+  assert.deepEqual((await b.chiedi("scheda", { id: "a" })).report, ["2026-12-30"]);
+  assert.deepEqual((await b.chiedi("scheda", { id: "b" })).report, []);
+  const { pdf } = await b.chiedi("report", { id: "a", giorno: "2026-12-30" });
+  assert.equal(Buffer.from(pdf, "base64").toString(), "%PDF-" + "x".repeat(200));
+  assert.doesNotMatch(pdf, /\s/);
+  for (const d of [{ id: "a", giorno: "2026-12-29" }, { id: "b", giorno: "2026-12-30" }]) assert.equal((await b.chiedi("report", d)).stato, 404);
+  await assert.rejects(b.sql.begin(async (t) => { await t`set local role dataforseo_app`; await t`update dataforseo.report set pdf = null`; }), /permission denied/);
 });
 
 test("contatto: si salva, si ritrova in elenco e «non ricontattare» ferma la mail", async () => {

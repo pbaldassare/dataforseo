@@ -4,28 +4,15 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dominioProprio, estraneo, leggi, recapiti, valuta } from "../supabase/functions/_shared/analisi.ts";
 import { voto } from "../supabase/functions/_shared/controlli.ts";
+import { SENZA_TOKEN, sql, token } from "./database.ts";
 
 // Con i 4 thread predefiniti le ricerche DNS si mettono in coda. Il numero si legge solo all'avvio, quindi lo script si rilancia.
 if (!process.env.UV_THREADPOOL_SIZE)
   process.exit(spawnSync(process.execPath, process.argv.slice(1), { stdio: "inherit", env: { ...process.env, UV_THREADPOOL_SIZE: "64" } }).status ?? 1);
 
 const INSIEME = 40;
-const env = readFileSync(".env.local", "utf8");
-const ref = env.match(/https:\/\/(\w+)\.supabase\.co/)![1];
-const token = env.match(/^SUPABASE_ACCESS_TOKEN=(\S+)/m)?.[1];
-if (!token) throw new Error("Manca SUPABASE_ACCESS_TOKEN in .env.local: vedi README, Installazione.");
+if (!token) throw new Error(SENZA_TOKEN);
 mkdirSync("dati/pagine", { recursive: true });
-
-/** I dati viaggiano in base64: nessun testo preso dai siti può diventare un comando SQL. */
-async function sql(query: string, dati: unknown = null) {
-  const risposta = await fetch(`https://api.supabase.com/v1/projects/${ref}/database/query`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ query: query.replace(":dati", `convert_from(decode('${Buffer.from(JSON.stringify(dati)).toString("base64")}', 'base64'), 'utf8')::jsonb`) }),
-  });
-  if (!risposta.ok) throw new Error(`Supabase ${risposta.status}: ${await risposta.text()}`);
-  return risposta.json();
-}
 
 // Senza sito ma con un'email sul proprio dominio: il sito di solito è lì. Si aggiunge solo se si legge ed è davvero il suo.
 const catene = new Set(readFileSync("scripts/catene.txt", "utf8").split(/\s+/));

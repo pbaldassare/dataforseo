@@ -295,8 +295,9 @@ export function valuta(p: Pagina, settore: string): Esiti {
   const conIndirizzo = nodi.some((n) => n.address && (n.name || n["@type"])) || $('[itemprop="address"]').length > 0;
   const tipi = [...new Set(nodi.flatMap((n) => n["@type"] ?? []).map(String))].filter((t) => /organization|localbusiness|hotel|restaurant|store/i.test(t));
   const nudo = titolo.replace(/^(home ?page|home|benvenut[oiae]( (su|a|in|nel|al|da)\b.{0,12}$)?|index|welcome)\s*([-–—|:·•»]\s*|$)/i, "").trim();
-  const giorni = "(?:lun|mar|mer|gio|ven|sab|dom|mon|tue|wed|thu|fri|sat|sun|tutti i giorni|every ?day|feriali)";
-  const quando = new RegExp(`\\b${giorni}[a-zì.]*\\b[^!?]{0,80}?\\b\\d{1,2}[:.,]\\d{2}|\\d{1,2}[:.,]\\d{2}[^!?]{0,40}\\b${giorni}|\\borari?o?\\b[^!?]{0,80}?\\b\\d{1,2}([:.,]\\d{2}|\\s*(-|–|/|alle|to|bis)\\s*\\d{1,2}\\b)|h ?24\\b|24 ?(h|ore) su 24|(solo|soltanto|esclusivamente|previo|ricev\\w+|apert\\w+) (su )?appuntamento|apert[oiae] tutt[oi] (i giorni|l.anno)`, "i");
+  // Giorni interi e ore vere: «Vendita 2.330.000 €» non è «ven 2.33».
+  const giorni = "(?:(?:lun|mar|mer|gio|ven)(?:ed[iìí])?|sab(?:at[oi])?|dom(?:enic(?:a|he))?|(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:days?)?|tutti i giorni|every ?day|feriali)(?![a-zà-ú])", ora = "\\b(?:[01]?\\d|2[0-4])[:.,][0-5]\\d(?!\\d)";
+  const quando = new RegExp(`\\b${giorni}[^!?]{0,80}?${ora}|${ora}[^!?]{0,40}\\b${giorni}|\\borari?o?\\b[^!?]{0,80}?\\b\\d{1,2}([:.,]\\d{2}|\\s*(-|–|/|alle|to|bis)\\s*\\d{1,2}\\b)|h ?24\\b|24 ?(h|ore) su 24|(solo|soltanto|esclusivamente|previo|ricev\\w+|apert\\w+) (su )?appuntamento|apert[oiae] tutt[oi] (i giorni|l.anno)`, "i");
   const domande = titoli.filter((t) => /^\W*(come|quando|quant[oiae]|qual[ei]?|(che )?cos[ae]|chi|dove|perch[eéè]|poss|si pu|[eè] possibile|c.[eè]|ci sono|avete|accettate|offrite|fate|serve|devo|how|what|when|where|which|can|do|is|are|was|wie|wann|wo|kann)\b.*\?\s*$/i.test(t));
 
   return {

@@ -37,6 +37,12 @@ test("voti: un essenziale mancato ferma a 7, una pagina nascosta a 2, i consigli
   assert.deepEqual(problemi(con("sitemap")).map((p) => p.id), ["sitemap"]);
 });
 
+test("orari: giorni e ore veri, non i prezzi", () => {
+  const orari = (testo: string) => valuta(pagina(`<body><p>${"parola ".repeat(160)}</p><p>${testo}</p>`), "Salute").orari.ok;
+  for (const si of ["Dal Lunedì al Sabato dalle 9:00 alle 12:30", "Lun-Ven 9.00-18.00", "9:00 - 18:00 lunedì", "Monday to Friday 9:00", "Orari 9-12", "Domenica su appuntamento 10:30"]) assert.equal(orari(si), true, si);
+  for (const no of ["Vendita Villa 2.330.000 €", "Prezzo Min 1.000 € 5.000 €", "Marmo 12.50", "Vendita casa 1.20"]) assert.equal(orari(no), false, no);
+});
+
 test("se il testo compare solo con JavaScript non si dice che manca", () => {
   const e = valuta(pagina('<title>Hotel Sole a Desenzano</title><div id="root"></div><script src="app.js"></script>'), "Alloggi");
   assert.deepEqual([e.titolo.ok, e.testo.ok, e.h1.ok, e.contatti.ok, e.telefono.ok, e.descrizione.ok], [true, false, null, null, null, null]);
@@ -110,6 +116,9 @@ test("DataForSEO: legge le risposte e riconosce le attività per telefono, sito 
 
   const google = leggiRisultati("google", [{ items: [{ type: "organic", rank_group: 1, title: "Negozi in Italia", domain: "www.catena.it" }, { type: "organic", rank_group: 2, title: "Sole", domain: "www.hotelsole.it" }, { type: "ai_overview", references: [{ domain: "studiorossi.it", title: "Studio" }] }] }]) as Risultato[];
   assert.deepEqual(abbina(google, nostre).map((r) => [r.posto, r.ai, r.attivita]), [[1, undefined, undefined], [2, undefined, "h"], [1, true, "a"]]);
+
+  const mascherati = leggiRisultati("google", [{ items: [{ type: "organic", rank_group: 1, domain: "google.com", breadcrumb: "https://www.hotelsole.it › camere" }, { type: "organic", rank_group: 2, domain: "google.com" }] }]) as Risultato[];
+  assert.deepEqual(mascherati.map((r) => r.dominio), ["hotelsole.it", undefined]);
 
   const chat = leggiRisultati("chatgpt", [{ items: [{ type: "chat_gpt_local_businesses", items: [{ title: "Hotel Sole", domain: "www.hotelsole.it", reviews_count: 9 }] }], sources: [{ domain: "hotelsole.it", title: "doppione" }, { domain: "tripadvisor.it", title: "TripAdvisor" }] }]) as Risultato[];
   assert.deepEqual(chat.map((r) => [r.posto, r.dominio]), [[1, "hotelsole.it"], [2, "tripadvisor.it"]]);

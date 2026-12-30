@@ -7,7 +7,11 @@
     "build": "tsc --noEmit && vite build",
     "test": "node --test test/*.test.ts",
     "importa": "uv run scripts/importa.py",
-    "analizza": "node scripts/analizza.ts"
+    "analizza": "node scripts/analizza.ts",
+    "posizioni": "node scripts/posizioni.ts",
+    "salva": "node scripts/salva.ts",
+    "visibilita": "node scripts/visibilita.ts",
+    "tecnica": "node scripts/tecnica.ts"
   },
   "dependencies": {
     "@fontsource/lexend": "^5.3.1",

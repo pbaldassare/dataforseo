@@ -50,6 +50,8 @@ export interface Scheda {
   vicini: Vicini;
   consensi: { id: number; email: string | null; cellulare: string | null; come: string; dato_il: string; revocato_il: string | null }[];
   invii: { giorno: string; oggetto: string; email: string }[];
+  /** Giorni dei report preparati a mano, dal più recente. */
+  report: string[];
   visibilita: Visibilita;
   impostazioni: Mittente;
 }

@@ -47,13 +47,19 @@ const host = (d?: string | null) => d?.toLowerCase().replace(/^www\./, "") || un
 // deno-lint-ignore no-explicit-any
 type Json = any;
 
+/** Google passa i collegamenti da google.com/goto: il sito vero si legge nel percorso mostrato sotto il titolo. */
+const sitoDi = (x: Json) => {
+  const d = host(x.domain);
+  return d === "google.com" ? host(x.breadcrumb?.match(/^https?:\/\/([^\s/›]+)/)?.[1]) : d;
+};
+
 export function leggiRisultati(tipo: Tipo, result: Json[] | null): Risultato[] | Volume[] {
   if (tipo === "volumi") return (result ?? []).map((x) => ({ parola: x.keyword, volume: x.search_volume ?? null }));
   const r = result?.[0] ?? {}, items: Json[] = r.items ?? [];
   const scheda = (x: Json, posto: number): Risultato => ({
     posto,
     nome: x.title ?? x.source ?? x.domain ?? "",
-    dominio: host(x.domain),
+    dominio: sitoDi(x),
     telefono: x.phone ?? undefined,
     stelle: x.rating?.value ?? undefined,
     recensioni: x.rating?.votes_count ?? x.reviews_count ?? undefined,
