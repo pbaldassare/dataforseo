@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { componiWhatsapp, confronto, copione, gruppo, punti, type Soggetto } from "../supabase/functions/_shared/proposta.ts";
+import { automatico, componiWhatsapp, confronto, copione, gruppo, punti, type Soggetto } from "../supabase/functions/_shared/proposta.ts";
 
-const a = (altro: Partial<Soggetto> = {}): Soggetto => ({ nome: "Bar Blu", comune: "Sirmione", categoria: "bar", sito: "barblu.it", stato_sito: "Analizzato", catena: false, seo: null, geo: null, aeo: null, controlli: null, ...altro });
+const a = (altro: Partial<Soggetto> = {}): Soggetto => ({ nome: "Bar Blu", comune: "Sirmione", categoria: "bar", sito: "barblu.it", stato_sito: "Analizzato", catena: false, controlli: null, ...altro });
 const m = { nome: "Paolo", presentazione: "Lavoro qui in zona.", link: "" };
 
 test("proposta: ogni attività nel gruppo giusto, e niente accuse a chi ha solo bloccato i robot", () => {
@@ -13,6 +13,7 @@ test("proposta: ogni attività nel gruppo giusto, e niente accuse a chi ha solo 
   for (const stato_sito of ["Blocca la lettura automatica", "Da verificare: sembra il sito di altri", "Rimanda a booking.com", "Attività chiusa", null]) assert.equal(gruppo(a({ stato_sito })), null, String(stato_sito));
   assert.equal(gruppo(a({ controlli: {} })), "analizzato");
   assert.deepEqual(punti(a({ catena: true })), []);
+  assert.deepEqual([a({ sito: null }), a({ stato_sito: "Non risponde" }), a({ controlli: {} }), a({ sito: null, catena: true })].map(automatico), [true, true, false, false]);
 });
 
 test("proposta: testi senza buchi e confronto solo con numeri che lo reggono", () => {

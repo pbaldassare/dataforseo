@@ -108,18 +108,16 @@ export const Pillola = ({ tono = "neutro", children }: { tono?: Tono; children: 
   <span className={cx("inline-flex w-fit items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold", toni[tono])}>{children}</span>
 );
 
-export const giudizio = (v: number): [Tono, string] => (v >= 8 ? ["ok", "Buono"] : v >= 5 ? ["attenzione", "Da migliorare"] : ["problema", "Insufficiente"]);
 
 /** Voto con la sua barra. Il numero dice tutto: la barra serve a confrontare le righe. */
-export function Voto({ valore, grande, medio }: { valore: number | null; grande?: boolean; medio?: boolean }) {
+export function Voto({ valore, medio }: { valore: number | null; medio?: boolean }) {
   if (valore == null) return <span className="text-muted-foreground">—</span>;
   return (
-    <span className={cx("inline-flex items-center gap-2 tabular-nums", grande && "flex w-full flex-col items-stretch gap-3")}>
-      <span className={grande ? "text-[26px] font-bold leading-none" : "min-w-6 font-medium"}>
+    <span className="inline-flex items-center gap-2 tabular-nums">
+      <span className="min-w-6 font-medium">
         {medio ? decimale(valore) : valore}
-        {grande && <span className="text-[14px] font-normal text-muted-foreground"> su 10</span>}
       </span>
-      <span aria-hidden className={cx("h-1.5 overflow-hidden rounded-full bg-rail-active", grande ? "w-full" : "w-12")}>
+      <span aria-hidden className="h-1.5 w-12 overflow-hidden rounded-full bg-rail-active">
         <span className="block h-full rounded-full bg-foreground/70" style={{ width: `${valore * 10}%` }} />
       </span>
     </span>

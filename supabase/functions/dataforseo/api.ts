@@ -4,7 +4,7 @@ import { estraneo, leggi, recapiti, valuta, velocita } from "../_shared/analisi.
 import { voto } from "../_shared/controlli.ts";
 import { abbina, type Conosciuta, leggiRisultati, NOMI, parola, PREZZI, richiesta, type Risultato, type Tipo } from "../_shared/dataforseo.ts";
 import { componiMail, mancanti, type Mittente } from "../_shared/mail.ts";
-import { CONTATTO, gruppo, type Soggetto } from "../_shared/proposta.ts";
+import { automatico, CONTATTO, type Soggetto } from "../_shared/proposta.ts";
 
 /** Date come testo e numeri come numeri; niente comandi preparati, per i collegamenti condivisi. */
 export const OPZIONI = {
@@ -89,6 +89,10 @@ const attivitaPer = async (sql: Sql, id: string) => {
   return a;
 };
 
+/** Il report preparato a mano, in base64: quello del giorno chiesto o il più recente. */
+const preparato = async (sql: Sql, id: string, giorno: string | null = null) =>
+  (await sql`select translate(encode(pdf, 'base64'), E'\\n', '') as pdf from report where attivita_id = ${id} and pdf is not null and giorno = coalesce(${giorno}::date, giorno) order by giorno desc limit 1`)[0]?.pdf as string | undefined;
+
 const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
   elenco: (_, { dentro }) =>
     dentro((sql) => sql`
@@ -129,9 +133,9 @@ const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
 
   report: (d, { dentro }) =>
     dentro(async (sql) => {
-      const [r] = await sql`select translate(encode(pdf, 'base64'), E'\\n', '') as pdf from report where attivita_id = ${testo(d, "id")} and giorno = ${giornoVero(d, "giorno")} and pdf is not null`;
-      if (!r) throw new Rifiuto("Report non trovato.", 404);
-      return { pdf: r.pdf };
+      const pdf = await preparato(sql, testo(d, "id"), giornoVero(d, "giorno"));
+      if (!pdf) throw new Rifiuto("Report non trovato.", 404);
+      return { pdf };
     }),
 
   async analizza(d, { dentro, env }) {
@@ -225,8 +229,7 @@ const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
   revoca: (d, { dentro }) => dentro((sql) => sql`update consensi set revocato_il = current_date where attivita_id = ${testo(d, "id")} and revocato_il is null`.then(() => undefined)),
 
   async invia(d, { dentro, env }) {
-    const id = testo(d, "id"), pdf = testo(d, "pdf", 6_000_000);
-    if (!/^JVBERi0[A-Za-z0-9+/]+=*$/.test(pdf)) throw new Rifiuto("Il report allegato non è un PDF.");
+    const id = testo(d, "id");
     const chiave = env("DATAFORSEO_RESEND_KEY");
     // Tutto in una transazione: se la mail non parte, l'invio non resta segnato.
     await dentro(async (sql) => {
@@ -234,7 +237,11 @@ const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
       if (!c) throw new Rifiuto("Manca il consenso: senza, la mail non può partire.", 409);
       if ((await sql`select from contatti where attivita_id = ${id} and stato = 'no'`).length) throw new Rifiuto("Hai segnato di non ricontattare questa attività.", 409);
       const a = (await attivitaPer(sql, id)) as unknown as Soggetto;
-      if (!gruppo(a)) throw new Rifiuto("Prima va analizzato il sito.", 409);
+      // Il report preparato vince sempre; quello creato dall'app vale solo dove non c'è un sito da analizzare.
+      const pronto = await preparato(sql, id);
+      if (!pronto && !automatico(a)) throw new Rifiuto("Prima va preparato il report di questa attività.", 409);
+      const pdf = pronto ?? testo(d, "pdf", 6_000_000);
+      if (!/^JVBERi0[A-Za-z0-9+/]+=*$/.test(pdf)) throw new Rifiuto("Il report allegato non è un PDF.");
       const [m] = await sql<Mittente[]>`select nome, telefono, presentazione, email, mittente, link from impostazioni`;
       if (mancanti(m).length) throw new Rifiuto(`Completa le impostazioni: manca ${mancanti(m).join(", ")}.`, 409);
       if (!chiave) throw new Rifiuto("La posta non è ancora collegata: manca la chiave di Resend.", 409);

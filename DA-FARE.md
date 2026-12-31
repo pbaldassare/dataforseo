@@ -17,7 +17,7 @@ Il login salvato è giusto, la password API viene rifiutata.
 ## 2. Fare la prima prova
 
 - [ ] In Ricerche scegliere Desenzano, cercare «agenzia immobiliare» e premere i tre pulsanti «Cerca».
-- [ ] Aprire la scheda dell'attività scelta e confrontare i voti con «Dove compare».
+- [ ] Aprire la scheda dell'attività scelta e confrontare i controlli con «Dove compare».
 - [ ] Decidere se il risultato vale una ricarica.
 
 I voti dicono quanto è preparato il sito. DataForSEO dice in che posizione esce davvero.
@@ -39,7 +39,7 @@ Prezzi letti il 29 dicembre 2026 sul [listino ufficiale](https://dataforseo.com/
 - [ ] Compilare le Impostazioni, ora vuote: nome, telefono, presentazione, email, mittente e link del pulsante.
 - [ ] Creare l'account [Resend](https://resend.com), verificare il dominio e salvare la chiave come `DATAFORSEO_RESEND_KEY`.
 - [ ] Facoltativo: salvare la chiave di [Google PageSpeed](https://developers.google.com/speed/docs/insights/v5/get-started) come `DATAFORSEO_PAGESPEED_KEY`. Senza, la velocità non entra nei voti.
-- [ ] Scaricare un report in PDF e rileggerlo prima di mostrarlo a qualcuno.
+- [ ] Aprire dalla scheda il report preparato e rileggerlo prima di mostrarlo a qualcuno.
 
 ## 4. Contattare le attività
 

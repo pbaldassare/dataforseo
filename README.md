@@ -1,6 +1,6 @@
 # Dataforseo
 
-Mappa le attività di una zona, le divide per settore, analizza i loro siti (SEO, GEO e AEO), prepara un report in PDF per chi ha un sito, per chi ce l'ha guasto e per chi non ce l'ha, e lo manda per email a chi ha dato il consenso. Per WhatsApp prepara il messaggio: lo invia chi usa l'app. Di ogni attività si segnano stato del contatto, note e giorno in cui richiamare.
+Mappa le attività di una zona, le divide per settore, analizza i loro siti (SEO, GEO e AEO), crea un report in PDF per chi non ha un sito o ce l'ha guasto, conserva quelli preparati a mano per i siti analizzati e li manda per email a chi ha dato il consenso. Per WhatsApp prepara il messaggio: lo invia chi usa l'app. Di ogni attività si segnano stato del contatto, note e giorno in cui richiamare.
 
 Zona attuale: Desenzano del Garda, Sirmione, Peschiera del Garda e Lonato del Garda.
 
@@ -18,7 +18,7 @@ Che cosa manca: [DA-FARE.md](DA-FARE.md).
 | `supabase/functions/dataforseo` | L'unica porta verso i dati: controlla chi sei, fa le ricerche su DataForSEO e invia la mail |
 | `src/` | L'app: panoramica, elenco, mappa, scheda, ricerche e impostazioni |
 
-I voti vanno da 0 a 10. SEO: farsi trovare su Google. GEO: farsi capire e citare dalle AI. AEO: rispondere alle domande dei clienti.
+I voti servono solo a ordinare l'elenco: non compaiono nella scheda, nei report automatici, nelle mail o su WhatsApp. Vanno da 0 a 10. SEO: farsi trovare su Google. GEO: farsi capire e citare dalle AI. AEO: rispondere alle domande dei clienti.
 
 ### Da dove vengono i voti
 
@@ -93,6 +93,7 @@ Senza chiavi il resto funziona. Le ricerche a pagamento si fermano al limite men
 ## Regole
 
 - Un'email trovata online non è un consenso. L'app invia il report solo a chi ha un consenso registrato e non revocato, e solo per il canale indicato. «Non ricontattare» ferma ogni invio.
+- Per un sito analizzato parte solo il report preparato e salvato con `npm run salva`, il più recente. Se manca, l'app non invia.
 - L'analisi legge la pagina iniziale e, se mancano email o cellulare, quella dei contatti, salvo divieto in `robots.txt`. Si presenta come `AnalisiSitiLocali/1.0`.
 
 ## Aggiungere un comune

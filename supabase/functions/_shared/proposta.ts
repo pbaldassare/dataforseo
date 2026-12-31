@@ -1,11 +1,11 @@
 // Che cosa proporre a ogni attività, secondo com'è messa: lo usano la scheda, il report, la mail e WhatsApp.
-import { problemi, riempi, type Area, type Esiti } from "./controlli.ts";
+import { riempi, type Esiti } from "./controlli.ts";
 
 /** A che punto è il contatto. «no» ferma ogni invio. */
 export const CONTATTO = { da_contattare: "Da contattare", contattata: "Contattata", interessata: "Interessata", cliente: "Cliente", no: "Non ricontattare" };
 export type StatoContatto = keyof typeof CONTATTO;
 
-export interface Soggetto extends Record<Area, number | null> {
+export interface Soggetto {
   nome: string;
   comune: string;
   categoria: string | null;
@@ -43,10 +43,12 @@ export function gruppo(a: Soggetto): Gruppo | null {
   return a.controlli ? "analizzato" : null;
 }
 
+/** Senza sito, o col sito guasto, il PDF lo crea l'app. Per un sito analizzato serve il report preparato a mano. */
+export const automatico = (a: Soggetto) => gruppo(a) === "senza" || gruppo(a) === "guasto";
+
+/** Per un sito analizzato quello che c'è da dire sta nel report preparato, non qui. */
 export function punti(a: Soggetto): Punto[] {
   switch (gruppo(a)) {
-    case "analizzato":
-      return problemi(a.controlli!).map((p) => ({ titolo: p.problema, testo: riempi(p.rimedio, a) }));
     case "guasto":
       return [GUASTI[a.stato_sito!], { titolo: "Chi vi cerca arriva lì", testo: "Sulle mappe il vostro sito è ancora quello: chi tocca il collegamento si trova davanti a questo problema." }];
     case "senza":
@@ -82,11 +84,11 @@ interface Firma {
 
 /** Da dire di persona o al telefono: chiede il permesso, non vende. */
 export function copione(m: Firma, a: Soggetto) {
-  const [primo] = punti(a), n = punti(a).length;
+  const [primo] = punti(a);
   const gancio = {
     senza: "Ho visto che sulle mappe non risulta un vostro sito.",
     guasto: `Ho provato ad aprire ${a.sito} e c'è un problema: ${primo && primo.titolo.charAt(0).toLowerCase() + primo.titolo.slice(1)}.`,
-    analizzato: `Ho guardato il vostro sito, ${a.sito}${n > 1 ? `, e ci sono ${n} cose che sistemerei per prime` : ""}.`,
+    analizzato: `Ho guardato il vostro sito, ${a.sito}.`,
   }[gruppo(a) ?? "analizzato"];
   return `Buongiorno, sono ${m.nome || "…"}. ${m.presentazione} ${gancio} Ho preparato un'analisi gratuita: posso mandarvela per email o su WhatsApp?`.replace(/\s+/g, " ");
 }

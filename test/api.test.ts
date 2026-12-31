@@ -92,13 +92,24 @@ test("rileggere un sito aggiorna i recapiti; quello del sito vince sulla mappa",
   assert.deepEqual(await rileggi(), [true, { ok: null }]);
 });
 
+test("report: l'app lo apre ma non lo scrive", async () => {
+  await b.db.query("insert into dataforseo.report (attivita_id, giorno, dati, pdf) values ('a', '2026-12-30', '{}', $1), ('b', '2026-12-30', '{}', null)", [Buffer.from("%PDF-1" + "x".repeat(200))]);
+  assert.deepEqual((await b.chiedi("scheda", { id: "a" })).report, ["2026-12-30"]);
+  assert.deepEqual((await b.chiedi("scheda", { id: "b" })).report, []);
+  const { pdf } = await b.chiedi("report", { id: "a", giorno: "2026-12-30" });
+  assert.equal(Buffer.from(pdf, "base64").toString(), "%PDF-1" + "x".repeat(200));
+  assert.doesNotMatch(pdf, /\s/);
+  for (const d of [{ id: "a", giorno: "2026-12-29" }, { id: "b", giorno: "2026-12-30" }]) assert.equal((await b.chiedi("report", d)).stato, 404);
+  await assert.rejects(b.sql.begin(async (t) => { await t`set local role dataforseo_app`; await t`update dataforseo.report set pdf = null`; }), /permission denied/);
+});
+
 test("mail: parte solo con impostazioni complete e consenso valido, una volta al giorno", async () => {
   let esito = 200;
   b.finti["api.resend.com"] = () => new Response(JSON.stringify({ message: "dominio non verificato" }), { status: esito });
   b.segreti.DATAFORSEO_RESEND_KEY = "prova";
   b.chiamate.length = 0;
   const spedite = () => b.chiamate.filter((x) => x.url.includes("resend")).length;
-  const invia = (pdf = PDF) => b.chiedi("invia", { id: "a", pdf });
+  const invia = () => b.chiedi("invia", { id: "a", pdf: PDF });
 
   assert.match((await invia()).errore, /Manca il consenso/);
   const consenso = { id: "a", email: "rossi@studiorossi.it", come: "Modulo firmato in studio", dato_il: "2026-01-10" };
@@ -109,7 +120,9 @@ test("mail: parte solo con impostazioni complete e consenso valido, una volta al
   const impostazioni = { nome: "Paolo <x>", telefono: "+39 030 0000000", presentazione: "Faccio il programmatore qui in zona.", email: "io@prova.it", mittente: "report@prova.it", link: "https://prova.it/chiamata", limite_usd: 1 };
   assert.match((await b.chiedi("salva_impostazioni", { ...impostazioni, link: "javascript:alert(1)" })).errore, /https/);
   assert.equal((await b.chiedi("salva_impostazioni", impostazioni)).stato, 200);
-  assert.match((await invia("PGh0bWw+")).errore, /non è un PDF/);
+  // Sito analizzato ma senza report preparato: quello mandato dall'app non basta.
+  await b.chiedi("consenso", { ...consenso, id: "s" });
+  assert.match((await b.chiedi("invia", { id: "s", pdf: PDF })).errore, /va preparato il report/);
   assert.equal(spedite(), 0);
 
   esito = 403;
@@ -119,6 +132,9 @@ test("mail: parte solo con impostazioni complete e consenso valido, una volta al
   assert.equal((await invia()).stato, 200);
   const { corpo } = b.chiamate.at(-1)!;
   assert.deepEqual([corpo.from, corpo.to, corpo.reply_to], ["Paolo x <report@prova.it>", ["rossi@studiorossi.it"], "io@prova.it"]);
+  // Parte il report preparato, non il PDF mandato dall'app, e senza voti.
+  assert.equal(corpo.attachments[0].content, (await b.chiedi("report", { id: "a", giorno: "2026-12-30" })).pdf);
+  assert.doesNotMatch(corpo.text + corpo.html, /null|undefined|\/10|[Vv]oti/);
   assert.match(corpo.html, /Paolo &#60;x&#62;/);
   assert.match(corpo.text, /sono Paolo <x>\. Faccio il programmatore qui in zona\./);
   assert.match(corpo.text, /10 gennaio 2026/);
@@ -128,17 +144,6 @@ test("mail: parte solo con impostazioni complete e consenso valido, una volta al
   await b.chiedi("revoca", { id: "a" });
   assert.match((await invia()).errore, /Manca il consenso/);
   assert.equal(spedite(), 2);
-});
-
-test("report: l'app lo apre ma non lo scrive", async () => {
-  await b.db.query("insert into dataforseo.report (attivita_id, giorno, dati, pdf) values ('a', '2026-12-30', '{}', $1), ('b', '2026-12-30', '{}', null)", [Buffer.from("%PDF-" + "x".repeat(200))]);
-  assert.deepEqual((await b.chiedi("scheda", { id: "a" })).report, ["2026-12-30"]);
-  assert.deepEqual((await b.chiedi("scheda", { id: "b" })).report, []);
-  const { pdf } = await b.chiedi("report", { id: "a", giorno: "2026-12-30" });
-  assert.equal(Buffer.from(pdf, "base64").toString(), "%PDF-" + "x".repeat(200));
-  assert.doesNotMatch(pdf, /\s/);
-  for (const d of [{ id: "a", giorno: "2026-12-29" }, { id: "b", giorno: "2026-12-30" }]) assert.equal((await b.chiedi("report", d)).stato, 404);
-  await assert.rejects(b.sql.begin(async (t) => { await t`set local role dataforseo_app`; await t`update dataforseo.report set pdf = null`; }), /permission denied/);
 });
 
 test("contatto: si salva, si ritrova in elenco e «non ricontattare» ferma la mail", async () => {
@@ -160,6 +165,7 @@ test("contatto: si salva, si ritrova in elenco e «non ricontattare» ferma la m
   await b.chiedi("segui", { id: "b", stato: "no" });
   assert.match((await b.chiedi("invia", { id: "b", pdf: PDF })).errore, /non ricontattare/);
   await b.chiedi("segui", { id: "b", stato: "interessata" });
+  assert.match((await b.chiedi("invia", { id: "b", pdf: "PGh0bWw+" })).errore, /non è un PDF/);
   assert.equal((await b.chiedi("invia", { id: "b", pdf: PDF })).stato, 200);
   const { corpo } = b.chiamate.at(-1)!;
   assert.match(corpo.text, /non risulta un vostro sito/);

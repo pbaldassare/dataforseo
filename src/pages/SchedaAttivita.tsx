@@ -3,7 +3,7 @@ import { Check, ChevronDown, Download, FileText, Mail, MessageCircle, Minus, Ref
 import { useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
-import { Attesa, Bottone, Campo, Finestra, giudizio, Percorso, Pillola, Sezione, stileBottone, useTitolo, Voto } from "../components/ui.tsx";
+import { Attesa, Bottone, Campo, Finestra, Percorso, Pillola, Sezione, stileBottone, useTitolo } from "../components/ui.tsx";
 import { chiama, type Scheda, type Visibilita } from "../lib/api.ts";
 import { data as giorno, maiuscola, numero, telefono } from "../lib/formato.ts";
 import { creaReport, scarica } from "../report/crea.tsx";
@@ -11,14 +11,18 @@ import { statoSito } from "./ElencoAttivita.tsx";
 import { AREE, CONTROLLI, problemi, riempi, type Area, type Esiti } from "../../supabase/functions/_shared/controlli.ts";
 import { NOMI } from "../../supabase/functions/_shared/dataforseo.ts";
 import { componiMail, mancanti } from "../../supabase/functions/_shared/mail.ts";
-import { componiWhatsapp, CONTATTO, copione, gruppo, type Gruppo } from "../../supabase/functions/_shared/proposta.ts";
+import { automatico, componiWhatsapp, CONTATTO, copione, gruppo } from "../../supabase/functions/_shared/proposta.ts";
 
 const AREE_ID: Area[] = ["seo", "geo", "aeo"];
-const REPORT: Record<Gruppo, string> = {
+const REPORT = {
   senza: "Una pagina: perché serve un sito, chi si trova al posto loro e da dove cominciare.",
   guasto: "Una pagina: che cosa non va nel sito e come sistemarlo. Prima aprilo tu: potrebbe essere già tornato a posto.",
-  analizzato: "Due pagine con voti, problemi e rimedi.",
+  analizzato: "Va ancora preparato. Finché non c'è, mail e WhatsApp restano fermi.",
 };
+
+const preparato = async (id: string, giorno: string) => (await fetch(`data:application/pdf;base64,${(await chiama<{ pdf: string }>("report", { id, giorno })).pdf}`)).blob();
+/** Il PDF da mandare: il report preparato più recente, altrimenti quello creato dall'app. */
+const allegato = (s: Scheda) => (s.report[0] ? preparato(s.attivita.id, s.report[0]) : creaReport(s));
 
 export default function SchedaAttivita() {
   const { id = "" } = useParams();
@@ -33,8 +37,8 @@ export default function SchedaAttivita() {
     mutationFn: () => chiama<{ motivo: string | null; senzaVelocita?: boolean }>("analizza", { id }),
     onSuccess: ({ motivo, senzaVelocita }) => {
       if (motivo) toast.warning(motivo);
-      else if (senzaVelocita) toast.warning("Voti aggiornati, ma Google non ha misurato la velocità. Riprova più tardi o controlla la chiave.");
-      else toast.success("Sito riletto: i voti sono aggiornati.");
+      else if (senzaVelocita) toast.warning("Controlli aggiornati, ma Google non ha misurato la velocità. Riprova più tardi o controlla la chiave.");
+      else toast.success("Sito riletto: i controlli sono aggiornati.");
       return aggiorna();
     },
     onError,
@@ -47,8 +51,7 @@ export default function SchedaAttivita() {
   const apri = useMutation({
     mutationFn: async ({ del, scheda }: { del: string; scheda: Window | null }) => {
       try {
-        const { pdf } = await chiama<{ pdf: string }>("report", { id, giorno: del });
-        const file = await (await fetch(`data:application/pdf;base64,${pdf}`)).blob();
+        const file = await preparato(id, del);
         if (scheda) scheda.location.href = URL.createObjectURL(file);
         else scarica(file, s!.attivita.nome);
       } catch (e) {
@@ -62,6 +65,7 @@ export default function SchedaAttivita() {
 
   if (!s) return <Attesa errore={error} riprova={refetch} />;
   const a = s.attivita, perche = statoSito(a), consenso = s.consensi.find((c) => !c.revocato_il), tipo = gruppo(a), basta = s.contatto.stato === "no";
+  const pronto = s.report.length > 0 || automatico(a);
 
   return (
     <>
@@ -93,7 +97,7 @@ export default function SchedaAttivita() {
           {a.controlli ? <Analisi a={a} esiti={a.controlli} /> : (
             <div className="riquadro px-6 py-10 text-center">
               <p className="font-medium">{a.sito ? (a.catena ? "Il sito è di una catena o di un portale" : perche?.[1]) : "Questa attività non ha un sito"}</p>
-              <p className="mx-auto mt-1 max-w-md text-muted-foreground">{a.sito ? (a.catena ? "Non dice nulla su questa sede, quindi non viene analizzato." : "Per questo sito non ci sono voti. Puoi leggerlo adesso.") : "Nella mappa non risulta nessun sito proprio: si può proporre di crearlo."}</p>
+              <p className="mx-auto mt-1 max-w-md text-muted-foreground">{a.sito ? (a.catena ? "Non dice nulla su questa sede, quindi non viene analizzato." : "Questo sito non è stato analizzato. Puoi leggerlo adesso.") : "Nella mappa non risulta nessun sito proprio: si può proporre di crearlo."}</p>
               {a.sito && !a.catena && <Bottone variante="bordo" className="mt-4" attesa={analizza.isPending} onClick={() => analizza.mutate()}>Leggi il sito</Bottone>}
             </div>
           )}
@@ -116,7 +120,7 @@ export default function SchedaAttivita() {
           <Sezione titolo="Contatto">
             <Segui s={s} fatto={aggiorna} />
           </Sezione>
-          {tipo && !consenso && !basta && (
+          {pronto && !consenso && !basta && (
             <Sezione titolo="Che cosa dire">
               <p>«{copione(s.impostazioni, a)}»</p>
               <p className="mt-3 text-[13px] text-muted-foreground">
@@ -125,19 +129,22 @@ export default function SchedaAttivita() {
               </p>
             </Sezione>
           )}
-          {tipo && (
-            <Sezione titolo={s.report.length ? "Report automatico" : "Report"}>
-              <p className="mb-4 text-muted-foreground">{REPORT[tipo]}{tipo === "analizzato" && ` Sito letto il ${giorno(a.giorno!)}.`}</p>
-              <div className="grid gap-2">
-                <Bottone attesa={report.isPending} onClick={() => report.mutate()}>
+          {tipo && !s.report.length && (
+            <Sezione titolo="Report">
+              <p className="text-muted-foreground">{REPORT[tipo]}</p>
+              {pronto && (
+                <Bottone className="mt-4 w-full" attesa={report.isPending} onClick={() => report.mutate()}>
                   {!report.isPending && <Download aria-hidden className="h-4 w-4" />} Scarica il PDF
                 </Bottone>
-                {a.controlli && (
-                  <Bottone variante="bordo" attesa={analizza.isPending} onClick={() => analizza.mutate()}>
-                    {!analizza.isPending && <RefreshCw aria-hidden className="h-4 w-4" />} Rileggi il sito
-                  </Bottone>
-                )}
-              </div>
+              )}
+            </Sezione>
+          )}
+          {a.controlli && (
+            <Sezione titolo="Lettura del sito">
+              <p className="mb-4 text-muted-foreground">Pagina iniziale letta il {giorno(a.giorno!)}.</p>
+              <Bottone variante="bordo" className="w-full" attesa={analizza.isPending} onClick={() => analizza.mutate()}>
+                {!analizza.isPending && <RefreshCw aria-hidden className="h-4 w-4" />} Rileggi il sito
+              </Bottone>
             </Sezione>
           )}
           <Sezione titolo="Consenso">
@@ -151,12 +158,12 @@ export default function SchedaAttivita() {
                 <div className="mt-4 grid gap-2">
                   {basta && <p className="text-destructive">Hai segnato di non ricontattarla: gli invii sono fermi.</p>}
                   {consenso.email && (
-                    <Bottone disabled={!tipo || basta} onClick={() => setFinestra("mail")}>
+                    <Bottone disabled={!pronto || basta} onClick={() => setFinestra("mail")}>
                       <Mail aria-hidden className="h-4 w-4" /> Prepara la mail
                     </Bottone>
                   )}
                   {consenso.cellulare && (
-                    <Bottone disabled={!tipo || basta} onClick={() => setFinestra("whatsapp")}>
+                    <Bottone disabled={!pronto || basta} onClick={() => setFinestra("whatsapp")}>
                       <MessageCircle aria-hidden className="h-4 w-4" /> Prepara il WhatsApp
                     </Bottone>
                   )}
@@ -218,22 +225,7 @@ function Analisi({ a, esiti }: { a: Scheda["attivita"]; esiti: Esiti }) {
   const tre = problemi(esiti);
   return (
     <>
-      <div className="grid gap-3 sm:grid-cols-3">
-        {AREE_ID.map((k) => {
-          const [tono, parola] = giudizio(a[k]!);
-          return (
-            <div key={k} className="riquadro px-5 py-4">
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <h2 className="etichetta">{AREE[k].nome}</h2>
-                <Pillola tono={tono}>{parola}</Pillola>
-              </div>
-              <Voto valore={a[k]} grande />
-              <p className="mt-3 text-[12px] text-muted-foreground">{maiuscola(AREE[k].spiegazione)}</p>
-            </div>
-          );
-        })}
-      </div>
-      <Sezione titolo="Da sistemare per prime">
+      <Sezione titolo="Da sistemare nella pagina iniziale">
         {tre.length ? (
           <ol className="space-y-5">
             {tre.map((p, i) => (
@@ -364,7 +356,7 @@ const inBase64 = (b: Blob) =>
 function Spedisci({ s, consenso, chiudi, fatto }: { s: Scheda; consenso: Scheda["consensi"][number]; chiudi: () => void; fatto: () => unknown }) {
   const a = s.attivita, manca = mancanti(s.impostazioni);
   const mail = componiMail(s.impostazioni, a, consenso);
-  const invia = useMutation({ mutationFn: async () => chiama("invia", { id: a.id, pdf: await inBase64(await creaReport(s)) }), onSuccess: () => (toast.success(`Mail inviata a ${consenso.email}.`), chiudi(), fatto()) });
+  const invia = useMutation({ mutationFn: async () => chiama("invia", { id: a.id, ...(!s.report.length && { pdf: await inBase64(await creaReport(s)) }) }), onSuccess: () => (toast.success(`Mail inviata a ${consenso.email}.`), chiudi(), fatto()) });
   return (
     <Finestra titolo="Mail con il report" chiudi={chiudi} larga>
       <dl className="mb-4 grid gap-x-6 gap-y-1 sm:grid-cols-[auto_1fr]">
@@ -373,7 +365,7 @@ function Spedisci({ s, consenso, chiudi, fatto }: { s: Scheda; consenso: Scheda[
         <dt className="text-muted-foreground">Oggetto</dt>
         <dd className="break-words font-medium">{mail.oggetto}</dd>
         <dt className="text-muted-foreground">Allegato</dt>
-        <dd>Il report in PDF</dd>
+        <dd>{s.report[0] ? `Report del ${giorno(s.report[0])}, in PDF` : "Il report in PDF"}</dd>
       </dl>
       <iframe title="Anteprima della mail" sandbox="" srcDoc={mail.html} className="h-[50dvh] w-full rounded-lg border" />
       {manca.length > 0 && (
@@ -394,7 +386,7 @@ function Spedisci({ s, consenso, chiudi, fatto }: { s: Scheda; consenso: Scheda[
 /** Il messaggio lo invia chi usa l'app, dal suo WhatsApp: qui si prepara soltanto. */
 function Whatsapp({ s, cellulare, chiudi }: { s: Scheda; cellulare: string; chiudi: () => void }) {
   const m = s.impostazioni, testo = componiWhatsapp(m, s.attivita), pronto = Boolean(m.nome && m.presentazione);
-  const pdf = useMutation({ mutationFn: async () => scarica(await creaReport(s), s.attivita.nome), onError: (e) => toast.error(e.message) });
+  const pdf = useMutation({ mutationFn: async () => scarica(await allegato(s), s.attivita.nome), onError: (e) => toast.error(e.message) });
   return (
     <Finestra titolo="WhatsApp con il report" chiudi={chiudi}>
       <p className="mb-3">A <b className="font-medium">{telefono(cellulare)}</b></p>
