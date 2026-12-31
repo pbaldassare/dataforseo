@@ -1,5 +1,7 @@
 # Da fare
 
+Aggiornamento del 31 dicembre 2026. L'app è online su Cloudflare Pages. In Impostazioni → Velocità dei siti compare «Collegato».
+
 Situazione al 29 dicembre 2026. Codice, database e funzione sono allineati. Le attività sono caricate e i siti analizzati. Ricerche su DataForSEO, consensi e mail sono ancora a zero.
 
 Questa repo è pubblica: qui non vanno nomi di attività, recapiti o chiavi.
@@ -38,7 +40,8 @@ Prezzi letti il 29 dicembre 2026 sul [listino ufficiale](https://dataforseo.com/
 
 - [ ] Compilare le Impostazioni, ora vuote: nome, telefono, presentazione, email, mittente e link del pulsante.
 - [ ] Creare l'account [Resend](https://resend.com), verificare il dominio e salvare la chiave come `DATAFORSEO_RESEND_KEY`.
-- [ ] Facoltativo: salvare la chiave di [Google PageSpeed](https://developers.google.com/speed/docs/insights/v5/get-started) come `DATAFORSEO_PAGESPEED_KEY`. Senza, la velocità non entra nei voti.
+- [x] Collegare [Google PageSpeed](https://developers.google.com/speed/docs/insights/v5/get-started). La chiave è limitata a PageSpeed Insights API e salvata nei segreti di Supabase come `DATAFORSEO_PAGESPEED_KEY`.
+- [ ] Rileggere un sito dalla scheda di un'attività e verificare che nei controlli compaia il punteggio di velocità da telefono.
 - [ ] Aprire dalla scheda il report preparato e rileggerlo prima di mostrarlo a qualcuno.
 
 ## 4. Contattare le attività
@@ -59,5 +62,4 @@ Prima di iniziare `git pull`, alla fine `git push`: il progetto si usa da più c
 
 ## Messo da parte per ora
 
-- Pubblicare l'app online: oggi si usa solo in locale.
 - Rendere privata la repo.
