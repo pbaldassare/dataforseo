@@ -1,20 +1,16 @@
 # Da fare
 
-Aggiornamento del 31 dicembre 2026. L'app è online su Cloudflare Pages. In Impostazioni → Velocità dei siti compare «Collegato».
-
-Situazione al 29 dicembre 2026. Codice, database e funzione sono allineati. Le attività sono caricate e i siti analizzati. Ricerche su DataForSEO, consensi e mail sono ancora a zero.
+Aggiornamento del 31 dicembre 2026. L'app è online su Cloudflare Pages. Verificati in produzione la lettura del credito DataForSEO e il test mobile di PageSpeed Insights.
 
 Questa repo è pubblica: qui non vanno nomi di attività, recapiti o chiavi.
 
-## 1. Far funzionare DataForSEO
+## 1. Verificare il collegamento DataForSEO
 
-Il login salvato è giusto, la password API viene rifiutata.
+- [x] Salvare il login e la password di [API Access](https://app.dataforseo.com/api-access) nei segreti delle Edge Functions di Supabase.
+- [x] In Ricerche premere «Controlla adesso, è gratis» e verificare che compaia il credito.
+- [ ] Verificare quali righe erano state inserite per errore nei segreti di Supabase prima di eliminarle. Non toccare le chiavi delle altre app.
 
-- [ ] Verificare l'account dalla [dashboard di DataForSEO](https://app.dataforseo.com), [con email o telefono](https://docs.dataforseo.com/v3/appendix/errors/).
-- [ ] In [API Access](https://app.dataforseo.com/api-access) premere «Send by e-mail» per ricevere la password API. Non è quella con cui si entra nel sito.
-- [ ] Su Supabase, in Edge Functions → Secrets, salvarla come `DATAFORSEO_PASSWORD`: sostituisce quella sbagliata.
-- [ ] Nella stessa pagina eliminare le righe inserite per errore, senza toccare le chiavi delle altre app.
-- [ ] Nell'app, in Ricerche, premere «Controlla adesso, è gratis»: deve comparire il credito.
+Se le credenziali cambiano, aggiornare solo `DATAFORSEO_LOGIN` e `DATAFORSEO_PASSWORD`. Usare i due valori separati. La funzione prepara già l'intestazione di autenticazione in Base64.
 
 ## 2. Fare la prima prova
 
@@ -41,7 +37,7 @@ Prezzi letti il 29 dicembre 2026 sul [listino ufficiale](https://dataforseo.com/
 - [ ] Compilare le Impostazioni, ora vuote: nome, telefono, presentazione, email, mittente e link del pulsante.
 - [ ] Creare l'account [Resend](https://resend.com), verificare il dominio e salvare la chiave come `DATAFORSEO_RESEND_KEY`.
 - [x] Collegare [Google PageSpeed](https://developers.google.com/speed/docs/insights/v5/get-started). La chiave è limitata a PageSpeed Insights API e salvata nei segreti di Supabase come `DATAFORSEO_PAGESPEED_KEY`.
-- [ ] Rileggere un sito dalla scheda di un'attività e verificare che nei controlli compaia il punteggio di velocità da telefono.
+- [x] Leggere un sito dalla scheda di un'attività e verificare che nei controlli compaia il punteggio di velocità da telefono.
 - [ ] Aprire dalla scheda il report preparato e rileggerlo prima di mostrarlo a qualcuno.
 
 ## 4. Contattare le attività
