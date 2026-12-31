@@ -125,6 +125,8 @@ function leggiRisposta(tipo: "gemini" | "claude", r: Json): Risultato[] {
 
 export interface Conosciuta {
   comune?: string;
+  categoria?: string | null;
+  settore?: string;
   id: string;
   nome: string;
   telefono: string | null;
@@ -140,8 +142,12 @@ const lettere = (t: string) => t.normalize("NFD").replace(/[^\p{L}\p{N}]/gu, "")
 const metri = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) => Math.hypot((a.lat - b.lat) * 111_200, (a.lon - b.lon) * 78_000);
 
 /** Riconosce le nostre attività nei risultati: telefono, poi sito, poi nome (se simile, solo se è anche vicino). A parità vince la prima dell'elenco. */
-export function abbina(risultati: Risultato[], attivita: Conosciuta[], comune?: string): Risultato[] {
-  if (risultati[0]?.evidenza === "risposta") return abbinaRisposta(risultati, attivita.filter(a => !comune || a.comune === comune));
+export function abbina(risultati: Risultato[], attivita: Conosciuta[], comune?: string, categoria?: string): Risultato[] {
+  if (risultati[0]?.evidenza === "risposta") {
+    const locali = attivita.filter(a => !comune || a.comune === comune);
+    const settori = new Set(locali.filter(a => categoria && a.categoria === categoria).map(a => a.settore));
+    return abbinaRisposta(risultati, locali.filter(a => !settori.size || settori.has(a.settore)), comune);
+  }
   return risultati.map((r) => {
     const tel = cifre(r.telefono), nome = lettere(r.nome);
     const stesso = (a: Conosciuta) => {
@@ -161,7 +167,7 @@ const paroleIntere = (s: string) => " " + s.normalize("NFD").replace(/\p{M}/gu, 
 const dominioSito = (s?: string | null) => s && host(s.replace(/^https?:\/\//i, "").split(/[/?#]/)[0]);
 
 /** Un nome nel testo e un dominio tra le fonti sono due segnali distinti. Evita gli omonimi locali. */
-function abbinaRisposta([risposta, ...fonti]: Risultato[], locali: Conosciuta[]) {
+function abbinaRisposta([risposta, ...fonti]: Risultato[], locali: Conosciuta[], comune?: string) {
   const testo = paroleIntere(risposta.nome.replace(/https?:\/\/\S+|\b[\w.-]+\.[a-z]{2,}\b/gi, " "));
   const nomi = new Map<string, Conosciuta | null>(), siti = new Map<string, Conosciuta | null>();
   for (const a of locali) {
@@ -170,8 +176,13 @@ function abbinaRisposta([risposta, ...fonti]: Risultato[], locali: Conosciuta[])
     if (sito && !a.catena) siti.set(sito, siti.has(sito) ? null : a);
   }
   const citate: Risultato[] = [];
-  for (const [nome, a] of nomi) {
-    if (a && testo.includes(nome)) citate.push({ evidenza: "nome", nome: a.nome, attivita: a.id, posto: 0 });
+  // Il toponimo da solo e il frammento di un nome più lungo non identificano un locale.
+  let residuo = testo;
+  const luogo = paroleIntere(comune ?? "");
+  for (const [nome, a] of [...nomi].sort(([x], [y]) => y.length - x.length)) {
+    if (!residuo.includes(nome)) continue;
+    if (a && !luogo.includes(nome)) citate.push({ evidenza: "nome", nome: a.nome, attivita: a.id, posto: 0 });
+    residuo = residuo.replaceAll(nome, " | ");
   }
   return [risposta, ...citate, ...fonti.map(f => {
     const a = f.dominio && siti.get(f.dominio);

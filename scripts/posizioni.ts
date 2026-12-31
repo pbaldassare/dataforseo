@@ -34,7 +34,7 @@ mkdirSync("dati/posizioni", { recursive: true });
 const cercata = parola(categoria, comune);
 if (!token) console.log("Senza SUPABASE_ACCESS_TOKEN i risultati restano solo in dati/posizioni. Rilanciando con il token si salvano, senza ripagarli.");
 // Come nell'app: a parità di nome vince l'attività del comune cercato.
-const conosciute = (token ? await sql("select id, nome, telefono, cellulare, sito, catena, lat, lon, comune from dataforseo.attivita order by comune <> :dati #>> '{}'", comune) : []) as Conosciuta[];
+const conosciute = (token ? await sql("select id, nome, telefono, cellulare, sito, catena, lat, lon, comune, settore, categoria from dataforseo.attivita order by comune <> :dati #>> '{}'", comune) : []) as Conosciuta[];
 await Promise.all(motori.map(async (tipo) => {
   const file = `dati/posizioni/${cercata.toLowerCase().replace(/[^\p{L}\d]+/gu, "-")}-${tipo}.json`;
   // Una ricerca vale una settimana, per non pagarla due volte.
@@ -46,7 +46,7 @@ await Promise.all(motori.map(async (tipo) => {
       writeFileSync(file, JSON.stringify({ cercata, tipo, giorno: new Date().toISOString(), costo, result }));
     }
     const { costo, giorno, result } = JSON.parse(readFileSync(file, "utf8"));
-    const risultati = abbina(leggiRisultati(tipo, result) as Risultato[], conosciute, comune);
+    const risultati = abbina(leggiRisultati(tipo, result) as Risultato[], conosciute, comune, categoria);
     if (conTesto(tipo) && !risultati.length) throw new Error("Nessuna risposta testuale utilizzabile.");
     const righe = risultati.slice(0, 20).map((x) => `  ${x.evidenza ?? x.posto}. ${x.nome}${x.dominio ? ` (${x.dominio})` : ""}${x.stelle ? ` ${x.stelle} stelle, ${x.recensioni ?? 0} recensioni` : ""}${x.ai ? " [risposta AI]" : ""}`);
     if (token)

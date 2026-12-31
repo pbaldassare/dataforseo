@@ -73,6 +73,7 @@ async function dataforseo(c: Contesto, percorso: string, corpo?: Dati) {
 }
 
 function spiega(codice: number, messaggio: string) {
+  if (codice === 50401 || codice === 40107) return "DataForSEO ha esaurito il tempo per la risposta. Nessun risultato salvato. Puoi riprovare più tardi.";
   if (codice === 40104) return "DataForSEO chiede di verificare l'account: controlla la loro mail.";
   if (codice >= 40100 && codice < 40200) return "DataForSEO rifiuta login o password API: controlla i due segreti.";
   if (codice >= 40200 && codice < 40300) return "Il credito DataForSEO è finito: va ricaricato sul loro sito.";
@@ -199,7 +200,10 @@ const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
     const vuota = conTesto(tipo) && righe?.length === 0;
     const risultati = vuota ? null : righe;
     await c.dentro(async (sql) => {
-      const letti = risultati && tipo !== "volumi" ? abbina(risultati as Risultato[], await sql<Conosciuta[]>`select id, nome, telefono, cellulare, sito, catena, lat, lon, comune from attivita where ${!conTesto(tipo)} or comune = ${comune} order by comune <> ${comune}`, comune) : risultati;
+      const letti = risultati && tipo !== "volumi" ? abbina(risultati as Risultato[], await sql<Conosciuta[]>`
+        select id, nome, telefono, cellulare, sito, catena, lat, lon, comune, settore, categoria
+        from attivita where ${!conTesto(tipo)} or comune = ${comune} order by comune <> ${comune}`,
+        comune, d.categoria as string) : risultati;
       await sql`update ricerche set costo = coalesce(${r.costo}::numeric, costo), risultati = ${letti ? sql.json(letti as never) : null} where id = ${nuova}`;
     });
     if (vuota) throw new Rifiuto(`${NOMI[tipo]} non ha restituito testo utilizzabile. Controlla la spesa prima di riprovare.`, 502);

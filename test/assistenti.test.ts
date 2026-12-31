@@ -40,6 +40,15 @@ test("Claude ignora le pagine solo consultate e le sezioni che non sono la rispo
   assert.deepEqual(leggiRisultati("claude", [{ items: [{ type: "reasoning", sections: [{ text: "Studio Rossi" }] }] }]), []);
 });
 
+test("il luogo, le attività di altri settori e le parti di nomi non generano menzioni", () => {
+  const locali = [
+    attivita("a", { nome: "Sorriso" }), attivita("b", { nome: "Sorriso Azzurro" }),
+    attivita("c", { nome: "Desenzano" }), attivita("d", { nome: "Bella Vista", settore: "Alloggi", categoria: "hotel" }),
+  ];
+  const righe = leggiRisultati("gemini", [{ markdown: "Sorriso Azzurro a Desenzano, vicino al Bella Vista." }]) as Risultato[];
+  assert.deepEqual(abbina(righe, locali, comune, categoria).map(x => x.attivita), [undefined, "b"]);
+});
+
 let b: Awaited<ReturnType<typeof banco>>;
 before(async () => {
   b = await banco(54_394);

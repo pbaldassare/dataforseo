@@ -33,7 +33,7 @@ await Promise.all(Array.from({ length: 4 }, async () => {
       const risultati = leggiRisultati(tipo, result) as Risultato[];
       if (conTesto(tipo)) {
         if (!risultati.length) throw new Error("Nessuna risposta testuale utilizzabile.");
-        const righe = abbina(risultati, [{ id: "sito", nome, sito, comune, catena: false, telefono: null, cellulare: null, ...centro }]);
+        const righe = abbina(risultati, [{ id: "sito", nome, sito, comune, catena: false, telefono: null, cellulare: null, ...centro }], comune);
         const fonti = righe.filter(r => r.evidenza === "fonte");
         esiti[i] = { tipo, testo, giorno, costo, risposta: righe[0].nome, modello: righe[0].modello,
           nominata: righe.some(r => r.evidenza === "nome"), sito_citato: fonti.some(r => r.attivita), fonti: fonti.map(r => r.url) };

@@ -113,6 +113,10 @@ export default function Ricerche() {
           </select>
         </div>
         {cerca.isPending && <p role="status" className="border-b bg-muted px-6 py-3 text-sm">Ricerca in corso su {NOMI[cerca.variables.tipo]}. Può richiedere fino a due minuti.</p>}
+        {cerca.isError && <p role="alert" className="border-b bg-warning/10 px-6 py-3 text-sm">
+          <strong>{NOMI[cerca.variables.tipo]} · {cerca.variables.categoria} {cerca.variables.comune}</strong> {cerca.error.message}
+          <button type="button" className="link ml-3" onClick={() => cerca.reset()}>Chiudi</button>
+        </p>}
         <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Ricerche per categoria">
           <table className={cx("w-full", canale === "tutti" ? "min-w-[1080px]" : "min-w-[760px]")}>
             <thead className="bg-muted text-left">
@@ -214,7 +218,13 @@ function RispostaAI({ righe }: { righe: Risultato[] }) {
   return (
     <div className="space-y-3 rounded-lg border p-4 text-sm">
       {risposta?.modello && <p className="text-muted-foreground">{risposta.modello}</p>}
-      <p className="whitespace-pre-wrap break-words">{risposta?.nome}</p>
+      <div className="space-y-2 break-words">
+        {risposta?.nome.split(/\n+/).map((riga, i) => (
+          <p key={i} className={cx(/^#{1,6} /.test(riga) && "font-semibold")}>
+            {riga.replace(/^#{1,6} /, "").split(/\*\*([^*]+)\*\*/g).map((parte, j) => j % 2 ? <strong key={j}>{parte}</strong> : parte)}
+          </p>
+        ))}
+      </div>
       <h3 className="font-semibold">Nomi riconosciuti nel comune</h3>
       {nomi.length ? <ul className="flex flex-wrap gap-3">{nomi.map(r =>
         <li key={r.attivita}><Link className="link" to={`/attivita/${encodeURIComponent(r.attivita!)}`}>{r.nome}</Link></li>
