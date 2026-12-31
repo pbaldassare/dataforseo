@@ -66,6 +66,7 @@ create table dataforseo.ricerche (
   tipo text not null check (tipo in ('mappa', 'google', 'chatgpt', 'gemini', 'claude', 'volumi')),
   parola text not null,
   costo numeric not null,
+  gemini_task uuid check (gemini_task is null or tipo = 'gemini'),
   risultati jsonb,
   creata_il timestamptz not null default now()
 );

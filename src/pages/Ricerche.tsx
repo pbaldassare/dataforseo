@@ -6,7 +6,7 @@ import { Attesa, Bottone, cx, Finestra, Intestazione, Riquadro, Sezione } from "
 import { chiama, type Ricerche as Dati } from "../lib/api.ts";
 import { data as giorno, dollari, normalizza, numero } from "../lib/formato.ts";
 import { Pagine } from "./ElencoAttivita.tsx";
-import { conTesto, MOTORI, NOMI, parola, PREZZI, type Risultato, type Tipo, type Volume } from "../../supabase/functions/_shared/dataforseo.ts";
+import { conTesto, GEMINI_CODA, MOTORI, NOMI, parola, PREZZI, type Risultato, type Tipo, type Volume } from "../../supabase/functions/_shared/dataforseo.ts";
 
 const PER_PAGINA = 25;
 const progetto = new URL(import.meta.env.VITE_SUPABASE_URL).hostname.split(".")[0];
@@ -51,12 +51,15 @@ export default function Ricerche() {
   const [scelto, setScelto] = useState(parametri.get("comune"));
   const [canale, setCanale] = useState(parametri.get("canale") === "ai" ? "ai" : "tutti");
   const motori = MOTORI.filter(m => canale === "tutti" || (canale === "ai" ? m !== "google" && m !== "mappa" : m === "google" || m === "mappa"));
-  const [conferma, setConferma] = useState<{ categoria: string; comune: string }>();
+  const [conferma, setConferma] = useState<{ tipo: "gemini" | "claude"; categoria: string; comune: string }>();
   const [aperta, setAperta] = useState<string>();
   const cerca = useMutation({
-    mutationFn: (d: { tipo: Tipo; comune: string; categoria?: string }) => chiama<{ nuova: boolean; costo?: number }>("cerca", d),
+    mutationFn: (d: { tipo: Tipo; comune: string; categoria?: string; modalita?: "coda" | "ritira" }) =>
+      chiama<{ nuova: boolean; costo?: number; inCoda?: boolean; ritirata?: boolean }>("cerca", d),
     onSuccess: (r) => {
-      toast.success(!r.nuova ? "Ricerca già disponibile. Nessuna spesa." : r.costo == null ? "Ricerca completata. Costo da verificare." : `Spesi ${dollari(r.costo)}.`);
+      if (r.inCoda) toast.info(r.nuova ? "Gemini in coda. Controlla il risultato più tardi." : "Gemini sta ancora elaborando. Nessun costo aggiuntivo.");
+      else if (r.ritirata) toast.success("Risultato Gemini salvato. Nessun costo aggiuntivo.");
+      else toast.success(!r.nuova ? "Ricerca già disponibile. Nessuna spesa." : r.costo == null ? "Ricerca completata. Costo da verificare." : `Spesi ${dollari(r.costo)}.`);
       if (r.nuova) credito.reset();
       return cache.invalidateQueries();
     },
@@ -139,12 +142,17 @@ export default function Ricerche() {
                     <td className="text-right tabular-nums">{volume == null ? "—" : numero(volume)}</td>
                     {motori.map((tipo) => {
                       const u = ultima(chiave, tipo);
+                      const inCoda = tipo === "gemini" && data.codaGemini?.find(x => x.parola === chiave);
                       return (
                         <td key={tipo}>
                           {u && <span className="block text-[13px] text-muted-foreground">Fatta il {giorno(u.creata_il)}</span>}
-                          {(!u || Date.now() - Date.parse(u.creata_il) > 7 * 864e5) && (
-                            <Bottone variante="bordo" className="h-9 whitespace-nowrap px-3 text-[13px]" disabled={!data.collegato || cerca.isPending} attesa={inCorso(tipo, categoria)} aria-label={`Cerca ${chiave} su ${NOMI[tipo]}`} onClick={() => tipo === "claude" ? setConferma({ comune, categoria }) : cerca.mutate({ tipo, comune, categoria })}>
-                              {u ? "Rifai" : "Cerca"} · {tipo === "claude" && "≈ "}{dollari(PREZZI[tipo])}
+                          {inCoda ? <>
+                            <span className="block text-[13px] text-muted-foreground">In coda dal {giorno(inCoda.creata_il)}</span>
+                            <Bottone variante="bordo" className="h-9 whitespace-nowrap px-3 text-[13px]" disabled={!data.collegato || cerca.isPending} attesa={inCorso(tipo, categoria)}
+                              aria-label={`Ritira gratis ${chiave} su Gemini`} onClick={() => cerca.mutate({ tipo, comune, categoria, modalita: "ritira" })}>Controlla gratis</Bottone>
+                          </> : (!u || Date.now() - Date.parse(u.creata_il) > 7 * 864e5) && (
+                            <Bottone variante="bordo" className="h-9 whitespace-nowrap px-3 text-[13px]" disabled={!data.collegato || cerca.isPending} attesa={inCorso(tipo, categoria)} aria-label={`Cerca ${chiave} su ${NOMI[tipo]}`} onClick={() => conTesto(tipo) ? setConferma({ tipo, comune, categoria }) : cerca.mutate({ tipo, comune, categoria })}>
+                              {u ? "Rifai" : "Cerca"} · {tipo === "gemini" ? `da ${dollari(GEMINI_CODA)}` : `${tipo === "claude" ? "≈ " : ""}${dollari(PREZZI[tipo])}`}
                             </Bottone>
                           )}
                         </td>
@@ -161,13 +169,16 @@ export default function Ricerche() {
       {righe.length > 0 && <Pagine pagina={qui} pagine={pagine} totale={righe.length} per={PER_PAGINA} vai={setPagina} />}
       {aperta && <Risultati chiave={aperta} dati={data} chiudi={() => setAperta(undefined)} />}
       {conferma && (
-        <Finestra titolo="Cerca con Claude" chiudi={() => setConferma(undefined)}>
+        <Finestra titolo={`Cerca con ${NOMI[conferma.tipo]}`} chiudi={() => setConferma(undefined)}>
           <div className="space-y-4">
             <p className="font-medium">Mi consigli {parola(conferma.categoria, conferma.comune)}?</p>
-            <p>DataForSEO interroga Claude Haiku 4.5 con ricerca web. L’app riserva {dollari(PREZZI.claude)} sul budget mensile. Il costo effettivo dipende dal testo e dalle ricerche web e può superare la stima e il budget residuo.</p>
+            {conferma.tipo === "gemini" ?
+              <p>In coda puoi chiudere la pagina e tornare entro 30 giorni. Dopo circa 45 minuti scegli «Controlla gratis» per salvare la risposta. La ricerca immediata attende fino a due minuti.</p> :
+              <p>DataForSEO interroga Claude Haiku 4.5 con ricerca web. L’app riserva {dollari(PREZZI.claude)} sul budget mensile. Il costo effettivo dipende dal testo e dalle ricerche web e può superare la stima e il budget residuo.</p>}
             <div className="flex flex-wrap justify-end gap-3">
               <Bottone variante="bordo" onClick={() => setConferma(undefined)}>Annulla</Bottone>
-              <Bottone disabled={cerca.isPending} onClick={() => { cerca.mutate({ tipo: "claude", ...conferma }); setConferma(undefined); }}>Avvia ricerca</Bottone>
+              {conferma.tipo === "gemini" && <Bottone variante="bordo" disabled={cerca.isPending} onClick={() => { cerca.mutate({ ...conferma, modalita: "coda" }); setConferma(undefined); }}>In coda · {dollari(GEMINI_CODA)}</Bottone>}
+              <Bottone disabled={cerca.isPending} onClick={() => { cerca.mutate(conferma); setConferma(undefined); }}>{conferma.tipo === "gemini" ? `Subito · ${dollari(PREZZI.gemini)}` : "Avvia ricerca"}</Bottone>
             </div>
           </div>
         </Finestra>

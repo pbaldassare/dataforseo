@@ -26,7 +26,7 @@ I voti dicono quanto è preparato il sito. DataForSEO dice in che posizione esce
 | Google, con la risposta AI | 0,006 $ |
 | ChatGPT | 0,004 $ |
 | Google Maps, Google e ChatGPT per una categoria | 0,012 $ |
-| Gemini | 0,004 $ |
+| Gemini in coda / immediato | 0,0012 $ / 0,004 $ |
 | Claude con ricerca web | Variabile, stima di 0,05 $ |
 | Ricerche al mese, tutte le categorie di un comune | 0,09 $ |
 | Tre motori originari per le categorie con almeno 5 attività nel comune | circa 3,60 $ |

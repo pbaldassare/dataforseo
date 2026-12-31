@@ -3,6 +3,7 @@ export type Motore = typeof MOTORI[number];
 export type Tipo = Motore | "volumi";
 export const conTesto = (tipo: Tipo): tipo is "gemini" | "claude" => tipo === "gemini" || tipo === "claude";
 export const MODELLO_CLAUDE = "claude-haiku-4-5";
+export const GEMINI_CODA = 0.0012;
 
 /** Costo previsto in dollari (listino di dicembre 2026). Quello vero arriva con la risposta. */
 // Per Claude si accantona una stima. Il costo finale dipende da token e ricerche web.

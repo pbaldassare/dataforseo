@@ -2,7 +2,7 @@
 import type postgres from "postgres";
 import { estraneo, leggi, recapiti, valuta, velocita } from "../_shared/analisi.ts";
 import { voto } from "../_shared/controlli.ts";
-import { abbina, conTesto, type Conosciuta, leggiRisultati, NOMI, parola, PREZZI, richiesta, type Risultato, type Tipo } from "../_shared/dataforseo.ts";
+import { abbina, conTesto, type Conosciuta, GEMINI_CODA, leggiRisultati, NOMI, parola, PREZZI, richiesta, type Risultato, type Tipo } from "../_shared/dataforseo.ts";
 import { componiMail, mancanti, type Mittente } from "../_shared/mail.ts";
 import { automatico, CONTATTO, type Soggetto } from "../_shared/proposta.ts";
 
@@ -69,7 +69,7 @@ async function dataforseo(c: Contesto, percorso: string, corpo?: Dati) {
   });
   // Può rispondere «Ok» senza nessuna ricerca dentro: non è un risultato.
   const j = await r.json(), t = j.tasks?.[0] ?? (j.status_code === 20000 ? { status_code: 0, status_message: "risposta vuota", cost: null } : j);
-  return { codice: Number(t.status_code), messaggio: String(t.status_message ?? ""), costo: t.cost === null ? null : Number(t.cost ?? 0), result: t.result ?? null };
+  return { id: t.id as string | undefined, codice: Number(t.status_code), messaggio: String(t.status_message ?? ""), costo: t.cost === null ? null : Number(t.cost ?? 0), result: t.result ?? null };
 }
 
 function spiega(codice: number, messaggio: string) {
@@ -164,6 +164,7 @@ const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
       collegato: Boolean(env("DATAFORSEO_LOGIN") && env("DATAFORSEO_PASSWORD")),
       speso: await spesoQuestoMese(sql),
       limite: (await sql`select limite_usd from impostazioni`)[0].limite_usd,
+      codaGemini: await sql`select parola, creata_il from ricerche where gemini_task is not null and risultati is null and creata_il > now() - interval '30 days'`,
       categorie: await sql`select comune, categoria, min(settore) as settore, count(*)::int as attivita from attivita where categoria is not null group by 1, 2 order by 4 desc, 2`,
       ultime: await sql`select distinct on (parola, tipo) parola, tipo, creata_il, costo, risultati from ricerche where risultati is not null order by parola, tipo, creata_il desc`,
     })),
@@ -178,7 +179,11 @@ const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
     const tipo = testo(d, "tipo") as Tipo, comune = testo(d, "comune");
     if (!Object.hasOwn(PREZZI, tipo)) throw new Rifiuto("Tipo di ricerca sconosciuto.");
     credenziali(c);
-    const { parole, centro, nuova } = await c.dentro(async (sql) => {
+    const ritira = tipo === "gemini" && d.modalita === "ritira";
+    const coda = tipo === "gemini" && d.modalita === "coda";
+    if (d.modalita != null && !ritira && !coda) throw new Rifiuto("Modalità di ricerca sconosciuta.");
+    const previsto = coda ? GEMINI_CODA : PREZZI[tipo];
+    const { parole, centro, nuova, task } = await c.dentro(async (sql) => {
       const categorie = await sql`select categoria from attivita where categoria is not null and comune = ${comune} group by 1 order by count(*) desc`;
       const parole = categorie.filter((x) => tipo === "volumi" || x.categoria === d.categoria).map((x) => parola(x.categoria, comune));
       if (!parole.length) throw new Rifiuto("Comune o categoria sconosciuti.");
@@ -186,16 +191,39 @@ const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
       const chiave = tipo === "volumi" ? parola("tutte", comune) : parole[0];
       // Riga bloccata: due ricerche insieme fanno i conti una dopo l'altra.
       const [{ limite_usd }] = await sql`select limite_usd from impostazioni for update`;
+      if (tipo === "gemini") {
+        const [inCoda] = await sql`select id, gemini_task from ricerche where parola = ${chiave} and tipo = 'gemini'
+          and gemini_task is not null and risultati is null and creata_il > now() - interval '30 days' order by creata_il desc limit 1`;
+        if (ritira) {
+          if (!inCoda) throw new Rifiuto("Non ci sono risultati da ritirare. Aggiorna la pagina.", 409);
+          return { parole, centro, nuova: inCoda.id as number, task: inCoda.gemini_task as string };
+        }
+        if (inCoda) throw new Rifiuto("Gemini è già in coda. Controlla il risultato senza pagare di nuovo.", 409);
+      }
       if ((await sql`select from ricerche where parola = ${chiave} and tipo = ${tipo} and risultati is not null and creata_il > now() - interval '7 days'`).length) return { parole, centro, nuova: null };
       if (conTesto(tipo) && (await sql`select from ricerche where parola = ${chiave} and tipo = ${tipo} and risultati is null and costo > 0 and creata_il > now() - interval '150 seconds'`).length)
         throw new Rifiuto("Ricerca già avviata. Attendi qualche minuto prima di riprovare per evitare un doppio addebito.", 409);
       const speso = await spesoQuestoMese(sql);
-      if (speso + PREZZI[tipo] > limite_usd) throw new Rifiuto(`Limite del mese raggiunto: spesi ${speso.toFixed(3)} dollari su ${limite_usd}. Puoi alzarlo nelle impostazioni.`, 409);
-      return { parole, centro, nuova: (await sql`insert into ricerche (tipo, parola, costo) values (${tipo}, ${chiave}, ${PREZZI[tipo]}) returning id`)[0].id as number };
+      if (speso + previsto > limite_usd) throw new Rifiuto(`Limite del mese raggiunto: spesi ${speso.toFixed(3)} dollari su ${limite_usd}. Puoi alzarlo nelle impostazioni.`, 409);
+      return { parole, centro, nuova: (await sql`insert into ricerche (tipo, parola, costo) values (${tipo}, ${chiave}, ${previsto}) returning id`)[0].id as number };
     });
     if (!nuova) return { nuova: false };
     // Se la risposta non arriva o è vuota, la riga resta con il costo previsto: DataForSEO potrebbe averla addebitata.
-    const r = await dataforseo(c, ...richiesta(tipo, parole, centro, comune));
+    const [percorso, corpo] = richiesta(tipo, parole, centro, comune);
+    const gemini = "ai_optimization/gemini/llm_scraper";
+    // Il ritiro usa solo l'ID salvato sul server. Non può mai avviare un nuovo acquisto.
+    const r = ritira ? await dataforseo(c, `${gemini}/task_get/advanced/${task}`)
+      : await dataforseo(c, coda ? `${gemini}/task_post` : percorso, corpo);
+    if (coda && r.codice === 20100 && r.id) {
+      await c.dentro(sql => sql`update ricerche set gemini_task = ${r.id!}::uuid, costo = coalesce(${r.costo}::numeric, costo) where id = ${nuova}`);
+      return { nuova: true, inCoda: true, costo: r.costo };
+    }
+    if (ritira && [40601, 40602].includes(r.codice)) return { nuova: false, inCoda: true };
+    if (ritira && r.codice !== 20000) {
+      if ([50401, 40107, 40401, 40403].includes(r.codice))
+        await c.dentro(sql => sql`update ricerche set gemini_task = null where id = ${nuova} and risultati is null`);
+      throw new Rifiuto(spiega(r.codice, r.messaggio), 502);
+    }
     const righe = r.codice === 20000 ? leggiRisultati(tipo, r.result) : null;
     const vuota = conTesto(tipo) && righe?.length === 0;
     const risultati = vuota ? null : righe;
@@ -204,10 +232,12 @@ const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
         select id, nome, telefono, cellulare, sito, catena, lat, lon, comune, settore, categoria
         from attivita where ${!conTesto(tipo)} or comune = ${comune} order by comune <> ${comune}`,
         comune, d.categoria as string) : risultati;
-      await sql`update ricerche set costo = coalesce(${r.costo}::numeric, costo), risultati = ${letti ? sql.json(letti as never) : null} where id = ${nuova}`;
+      await sql`update ricerche set costo = coalesce(${ritira ? null : r.costo}::numeric, costo), risultati = ${letti ? sql.json(letti as never) : null}
+        where id = ${nuova} and risultati is null`;
     });
     if (vuota) throw new Rifiuto(`${NOMI[tipo]} non ha restituito testo utilizzabile. Controlla la spesa prima di riprovare.`, 502);
     if (!risultati) throw new Rifiuto(spiega(r.codice, r.messaggio), 502);
+    if (ritira) return { nuova: false, ritirata: true };
     return { nuova: true, costo: r.costo, nome: NOMI[tipo] };
   },
 

@@ -95,7 +95,7 @@ Senza chiavi il resto funziona.
 
 Dalla scheda di un'attività selezionare **Confronta ChatGPT, Gemini e Claude**. In Ricerche scegliere il motore e poi aprire il nome della ricerca per leggere i risultati. La stessa ricerca per motore, categoria e comune si riusa per sette giorni.
 
-- [Gemini](https://docs.dataforseo.com/v3/ai_optimization/gemini/llm_scraper/live/advanced/) usa LLM Scraper in italiano per l'Italia, con il comune nella domanda. [Prezzo live](https://dataforseo.com/pricing/ai-optimization/llm-scraper) di 0,004 USD.
+- [Gemini](https://docs.dataforseo.com/v3/ai_optimization/gemini/llm_scraper/live/advanced/) usa LLM Scraper in italiano per l'Italia, con il comune nella domanda. [Prezzi](https://dataforseo.com/pricing/ai-optimization/llm-scraper) di 0,004 USD per la ricerca immediata e 0,0012 USD in coda standard. Per evitare il timeout di 120 secondi, nell'app scegliere **In coda** e poi **Controlla gratis** sulla stessa riga. Il risultato si può [ritirare entro 30 giorni](https://docs.dataforseo.com/v3/ai_optimization/gemini/llm_scraper/task_get/advanced/). I comandi da PC usano la modalità immediata.
 - [Claude](https://docs.dataforseo.com/v3/ai_optimization/claude/llm_responses/live/) usa Haiku 4.5 con ricerca web e città impostata. È una risposta del modello via API. [Prezzo live](https://dataforseo.com/pricing/ai-optimization/llm-responses) di 0,0006 USD più modello e ricerca web. L'app chiede conferma e riserva 0,05 USD come stima. Il costo finale può superare la stima e il budget residuo.
 - Per entrambi si conservano separatamente testo, nomi individuati nel comune e fonti citate. I nomi brevi o ambigui possono sfuggire. Verificare sempre la risposta. Una menzione non rappresenta una posizione in classifica.
 
@@ -105,6 +105,7 @@ Su un database già esistente con i soli quattro tipi originari, estendere il vi
 
 ```sql
 alter table dataforseo.ricerche
+  add column if not exists gemini_task uuid check (gemini_task is null or tipo = 'gemini'),
   drop constraint ricerche_tipo_check,
   add constraint ricerche_tipo_check check (tipo in ('mappa', 'google', 'chatgpt', 'gemini', 'claude', 'volumi'));
 ```

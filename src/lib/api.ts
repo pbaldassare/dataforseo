@@ -56,6 +56,7 @@ export interface Scheda {
   impostazioni: Mittente;
 }
 export interface Ricerche {
+  codaGemini: { parola: string; creata_il: string }[];
   collegato: boolean;
   speso: number;
   limite: number;

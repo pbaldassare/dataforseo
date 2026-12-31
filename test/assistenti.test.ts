@@ -86,3 +86,34 @@ test("una risposta vuota non diventa un risultato negativo né viene ripagata su
   const { ultime } = await b.chiedi("ricerche");
   assert.equal(ultime.find((x: any) => x.tipo === "gemini").risultati[0].nome, gemini.markdown);
 });
+
+test("Gemini in coda usa un solo POST e il ritiro gratuito funziona anche a budget esaurito", async () => {
+  const cerca = (modalita?: string) => b.chiedi("cerca", { tipo: "gemini", categoria, comune, modalita });
+  const id = "12345678-9999-4444-8111-000000000001";
+  await b.db.exec("update dataforseo.ricerche set creata_il = now() - interval '40 days'");
+  b.chiamate.length = 0;
+  assert.equal((await cerca("ritira")).stato, 409);
+  b.finti["api.dataforseo.com"] = () => ({ tasks: [{ id, status_code: 20100, cost: 0.0012, result: null }] });
+  assert.deepEqual(await cerca("coda"), { stato: 200, nuova: true, costo: 0.0012, inCoda: true });
+  assert.match(b.chiamate.at(-1)!.url, /gemini\/llm_scraper\/task_post$/);
+  assert.equal((await cerca()).stato, 409);
+  assert.equal((await cerca("coda")).stato, 409);
+  const r = await b.chiedi("ricerche");
+  assert.equal(r.codaGemini[0].parola, "dentista Desenzano del Garda");
+  await b.db.exec("update dataforseo.impostazioni set limite_usd = 0");
+  b.finti["api.dataforseo.com"] = () => ({ tasks: [{ id, status_code: 40602, cost: 0, result: null }] });
+  assert.equal((await cerca("ritira")).inCoda, true);
+  b.finti["api.dataforseo.com"] = () => ({ tasks: [{ id, status_code: 20000, cost: 0, result: [gemini] }] });
+  assert.equal((await cerca("ritira")).ritirata, true);
+  assert.equal((await cerca("ritira")).stato, 409);
+  const dopo = await b.chiedi("ricerche");
+  assert.deepEqual(dopo.codaGemini, []);
+  assert.equal(dopo.speso, r.speso);
+  assert.equal(dopo.ultime.find((x: any) => x.tipo === "gemini").costo, 0.0012);
+  const chiamate = b.chiamate.filter(x => x.url.includes("api.dataforseo.com"));
+  assert.equal(chiamate.length, 3);
+  for (const x of chiamate.slice(1)) {
+    assert.ok(x.url.endsWith("/gemini/llm_scraper/task_get/advanced/" + id));
+    assert.equal(x.corpo, undefined);
+  }
+});
