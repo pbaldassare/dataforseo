@@ -67,10 +67,11 @@ Servono Node 24 o successivo, [uv](https://docs.astral.sh/uv/) e la [CLI di Supa
    npm run analizza -- --salva
    ```
 
-   Dal PC si possono anche misurare le posizioni con DataForSEO (con le sue due chiavi in `.env.local`, circa 0,012 dollari) e salvare nel database dati e PDF di un report:
+   Dal PC si possono anche misurare le posizioni con le credenziali DataForSEO in `.env.local` e salvare nel database dati e PDF di un report.
 
    ```bash
    npm run posizioni -- "agenzia immobiliare" "Desenzano del Garda"
+   npm run posizioni -- "agenzia immobiliare" "Desenzano del Garda" gemini claude
    npm run visibilita -- nome-attivita   # le ricerche scritte in dati/report/sorgenti/nome-attivita/misure.json
    npm run tecnica -- sito.it nome-attivita   # legge le pagine della mappa del sito
    npm run salva -- nome-attivita "dati/report/Nome attività.pdf"
@@ -84,11 +85,29 @@ Queste vanno nei segreti delle funzioni su Supabase (Edge Functions, Secrets), m
 
 | Segreto | Serve per |
 | --- | --- |
-| `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD` | Ricerche su Google, Google Maps e ChatGPT: [credenziali API](https://app.dataforseo.com/api-access) |
+| `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD` | [Credenziali API](https://app.dataforseo.com/api-access) per Google, Google Maps, ChatGPT, Gemini, Claude e volumi |
 | `DATAFORSEO_PAGESPEED_KEY` | Velocità dei siti con [Google PageSpeed](https://developers.google.com/speed/docs/insights/v5/get-started), quando si rilegge un sito dalla scheda |
 | `DATAFORSEO_RESEND_KEY` | Invio delle mail con [Resend](https://resend.com), da un dominio verificato |
 
-Senza chiavi il resto funziona. Le ricerche a pagamento si fermano al limite mensile scelto nelle impostazioni.
+Senza chiavi il resto funziona.
+
+## Confrontare gli assistenti AI
+
+Dalla scheda di un'attività selezionare **Confronta ChatGPT, Gemini e Claude**. In Ricerche scegliere il motore e poi aprire il nome della ricerca per leggere i risultati. La stessa ricerca per motore, categoria e comune si riusa per sette giorni.
+
+- [Gemini](https://docs.dataforseo.com/v3/ai_optimization/gemini/llm_scraper/live/advanced/) usa LLM Scraper in italiano per l'Italia, con il comune nella domanda. [Prezzo live](https://dataforseo.com/pricing/ai-optimization/llm-scraper) di 0,004 USD.
+- [Claude](https://docs.dataforseo.com/v3/ai_optimization/claude/llm_responses/live/) usa Haiku 4.5 con ricerca web e città impostata. È una risposta del modello via API. [Prezzo live](https://dataforseo.com/pricing/ai-optimization/llm-responses) di 0,0006 USD più modello e ricerca web. L'app chiede conferma e riserva 0,05 USD come stima. Il costo finale può superare la stima e il budget residuo.
+- Per entrambi si conservano separatamente testo, nomi individuati nel comune e fonti citate. I nomi brevi o ambigui possono sfuggire. Verificare sempre la risposta. Una menzione non rappresenta una posizione in classifica.
+
+L'app controlla il limite mensile prima della richiesta e registra il costo comunicato da DataForSEO. I comandi da PC usano una cache locale separata e non applicano il limite dell'app. Il primo esempio di `posizioni` usa i tre motori originari (circa 0,012 USD). Il secondo usa solo Gemini e Claude. Con `visibilita` si possono aggiungere a `misure.json` i campi `comune`, `gemini` e `claude`, questi ultimi due come elenchi di domande. I campi assenti non generano richieste.
+
+Su un database già esistente con i soli quattro tipi originari, estendere il vincolo prima di distribuire la funzione. Per le installazioni nuove è già incluso in `supabase/schema.sql`.
+
+```sql
+alter table dataforseo.ricerche
+  drop constraint ricerche_tipo_check,
+  add constraint ricerche_tipo_check check (tipo in ('mappa', 'google', 'chatgpt', 'gemini', 'claude', 'volumi'));
+```
 
 ## Regole
 

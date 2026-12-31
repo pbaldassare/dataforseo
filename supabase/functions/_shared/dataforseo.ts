@@ -1,13 +1,20 @@
-// Le quattro ricerche che facciamo su DataForSEO: che cosa chiediamo, quanto costa, come leggiamo la risposta.
-export type Tipo = "mappa" | "google" | "chatgpt" | "volumi";
+export const MOTORI = ["mappa", "google", "chatgpt", "gemini", "claude"] as const;
+export type Motore = typeof MOTORI[number];
+export type Tipo = Motore | "volumi";
+export const conTesto = (tipo: Tipo): tipo is "gemini" | "claude" => tipo === "gemini" || tipo === "claude";
+export const MODELLO_CLAUDE = "claude-haiku-4-5";
 
 /** Costo previsto in dollari (listino di dicembre 2026). Quello vero arriva con la risposta. */
-export const PREZZI: Record<Tipo, number> = { mappa: 0.002, google: 0.006, chatgpt: 0.004, volumi: 0.09 };
-export const NOMI: Record<Tipo, string> = { mappa: "Google Maps", google: "Google", chatgpt: "ChatGPT", volumi: "Ricerche al mese" };
+// Per Claude si accantona una stima. Il costo finale dipende da token e ricerche web.
+export const PREZZI: Record<Tipo, number> = { mappa: 0.002, google: 0.006, chatgpt: 0.004, gemini: 0.004, claude: 0.05, volumi: 0.09 };
+export const NOMI: Record<Tipo, string> = { mappa: "Google Maps", google: "Google", chatgpt: "ChatGPT", gemini: "Gemini", claude: "Claude", volumi: "Ricerche al mese" };
 
 export const parola = (categoria: string, comune: string) => `${categoria} ${comune}`;
 
 export interface Risultato {
+  evidenza?: "risposta" | "nome" | "fonte";
+  url?: string;
+  modello?: string;
   posto: number;
   nome: string;
   dominio?: string;
@@ -27,16 +34,26 @@ export interface Volume {
 }
 
 /** Percorso e corpo della richiesta. Google e la mappa rispondono come a chi si trova in quel punto, il centro del comune. */
-export function richiesta(tipo: Tipo, parole: string[], centro: { lat: number; lon: number }): [string, Record<string, unknown>] {
-  const [keyword] = parole, punto = `${centro.lat.toFixed(5)},${centro.lon.toFixed(5)}`;
+export function richiesta(tipo: Tipo, parole: string[], centro: { lat: number; lon: number }, comune?: string): [string, Record<string, unknown>] {
+  const [keyword] = parole, domanda = keyword.trimEnd().endsWith("?") ? keyword : `Mi consigli ${keyword}?`;
+  const punto = () => `${centro.lat.toFixed(5)},${centro.lon.toFixed(5)}`;
   switch (tipo) {
     // search_places spento: altrimenti le ricerche locali possono finire in un'altra zona (documentazione DataForSEO).
     case "mappa":
-      return ["serp/google/maps/live/advanced", { keyword, location_coordinate: `${punto},13z`, language_code: "it", depth: 100, search_places: false }];
+      return ["serp/google/maps/live/advanced", { keyword, location_coordinate: `${punto()},13z`, language_code: "it", depth: 100, search_places: false }];
     case "google":
-      return ["serp/google/organic/live/advanced", { keyword, location_coordinate: `${punto},200`, language_code: "it", depth: 10, load_async_ai_overview: true }];
+      return ["serp/google/organic/live/advanced", { keyword, location_coordinate: `${punto()},200`, language_code: "it", depth: 10, load_async_ai_overview: true }];
     case "chatgpt":
-      return ["ai_optimization/chat_gpt/llm_scraper/live/advanced", { keyword: `Mi consigli ${keyword}?`, location_code: 2380, language_code: "it", force_web_search: true }];
+      return ["ai_optimization/chat_gpt/llm_scraper/live/advanced", { keyword: domanda, location_code: 2380, language_code: "it", force_web_search: true }];
+    case "gemini":
+      return ["ai_optimization/gemini/llm_scraper/live/advanced", { keyword: domanda, location_code: 2380, language_code: "it" }];
+    case "claude":
+      return ["ai_optimization/claude/llm_responses/live", {
+        model_name: MODELLO_CLAUDE, user_prompt: domanda, max_output_tokens: 800,
+        web_search: true, force_web_search: true, web_search_country_iso_code: "IT",
+        ...(comune && { web_search_city: comune }),
+        system_message: "Rispondi in italiano. Indica i nomi delle attività consigliate e cita le fonti che hai verificato.",
+      }];
     case "volumi":
       return ["keywords_data/google_ads/search_volume/live", { keywords: parole.filter((p) => p.length <= 80 && p.split(" ").length <= 10).slice(0, 1000), location_code: 2380, language_code: "it" }];
   }
@@ -56,6 +73,7 @@ const sitoDi = (x: Json) => {
 export function leggiRisultati(tipo: Tipo, result: Json[] | null): Risultato[] | Volume[] {
   if (tipo === "volumi") return (result ?? []).map((x) => ({ parola: x.keyword, volume: x.search_volume ?? null }));
   const r = result?.[0] ?? {}, items: Json[] = r.items ?? [];
+  if (conTesto(tipo)) return leggiRisposta(tipo, r);
   const scheda = (x: Json, posto: number): Risultato => ({
     posto,
     nome: x.title ?? x.source ?? x.domain ?? "",
@@ -77,7 +95,36 @@ export function leggiRisultati(tipo: Tipo, result: Json[] | null): Risultato[] |
   return [...consigliate, ...(r.sources ?? []).filter((x: Json) => !gia.has(host(x.domain)))].map((x, i) => scheda(x, i + 1));
 }
 
+// Le pagine soltanto consultate da Claude (search_results) non sono citazioni.
+function leggiRisposta(tipo: "gemini" | "claude", r: Json): Risultato[] {
+  const items: Json[] = Array.isArray(r.items) ? r.items : [];
+  const sezioni = items.filter(x => x?.type === "message").flatMap(x => x.sections ?? []).filter(x => x?.type === "text");
+  const gemini = items.filter(x => x?.type === "gemini_text" || x?.type === "gemini_table");
+  const testo = tipo === "claude"
+    ? sezioni.map(x => x.text).filter(Boolean).join("\n")
+    : r.markdown?.trim() || gemini.map(x => x.original_text || x.markdown).filter(Boolean).join("\n");
+  if (!testo?.trim()) return [];
+  const fonti: Json[] = tipo === "claude"
+    ? sezioni.flatMap(x => x.annotations ?? [])
+    : [...(r.sources ?? []), ...gemini.flatMap(x => x.sources ?? [])];
+  const righe: Risultato[] = [{ posto: 0, evidenza: "risposta", nome: testo.trim(), modello: r.model_name ?? r.model }];
+  const viste = new Set<string>();
+  for (const f of fonti) {
+    const indirizzo = f?.url || (f?.domain && "https://" + f.domain);
+    if (!indirizzo || !URL.canParse(indirizzo)) continue;
+    const url = new URL(indirizzo);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) continue;
+    url.hash = "";
+    if (viste.has(url.href)) continue;
+    viste.add(url.href);
+    const dominio = host(url.hostname);
+    righe.push({ evidenza: "fonte", posto: viste.size, nome: f.title || dominio || url.href, dominio, url: url.href });
+  }
+  return righe;
+}
+
 export interface Conosciuta {
+  comune?: string;
   id: string;
   nome: string;
   telefono: string | null;
@@ -93,7 +140,8 @@ const lettere = (t: string) => t.normalize("NFD").replace(/[^\p{L}\p{N}]/gu, "")
 const metri = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) => Math.hypot((a.lat - b.lat) * 111_200, (a.lon - b.lon) * 78_000);
 
 /** Riconosce le nostre attività nei risultati: telefono, poi sito, poi nome (se simile, solo se è anche vicino). A parità vince la prima dell'elenco. */
-export function abbina(risultati: Risultato[], attivita: Conosciuta[]): Risultato[] {
+export function abbina(risultati: Risultato[], attivita: Conosciuta[], comune?: string): Risultato[] {
+  if (risultati[0]?.evidenza === "risposta") return abbinaRisposta(risultati, attivita.filter(a => !comune || a.comune === comune));
   return risultati.map((r) => {
     const tel = cifre(r.telefono), nome = lettere(r.nome);
     const stesso = (a: Conosciuta) => {
@@ -107,4 +155,26 @@ export function abbina(risultati: Risultato[], attivita: Conosciuta[]): Risultat
     const id = (candidati.find(stesso) ?? candidati[0] ?? attivita.find(stesso))?.id;
     return id ? { ...r, attivita: id } : r;
   });
+}
+
+const paroleIntere = (s: string) => " " + s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\d]+/gu, " ").trim() + " ";
+const dominioSito = (s?: string | null) => s && host(s.replace(/^https?:\/\//i, "").split(/[/?#]/)[0]);
+
+/** Un nome nel testo e un dominio tra le fonti sono due segnali distinti. Evita gli omonimi locali. */
+function abbinaRisposta([risposta, ...fonti]: Risultato[], locali: Conosciuta[]) {
+  const testo = paroleIntere(risposta.nome.replace(/https?:\/\/\S+|\b[\w.-]+\.[a-z]{2,}\b/gi, " "));
+  const nomi = new Map<string, Conosciuta | null>(), siti = new Map<string, Conosciuta | null>();
+  for (const a of locali) {
+    const nome = paroleIntere(a.nome), sito = dominioSito(a.sito);
+    if (nome.trim().length >= 4) nomi.set(nome, nomi.has(nome) ? null : a);
+    if (sito && !a.catena) siti.set(sito, siti.has(sito) ? null : a);
+  }
+  const citate: Risultato[] = [];
+  for (const [nome, a] of nomi) {
+    if (a && testo.includes(nome)) citate.push({ evidenza: "nome", nome: a.nome, attivita: a.id, posto: 0 });
+  }
+  return [risposta, ...citate, ...fonti.map(f => {
+    const a = f.dominio && siti.get(f.dominio);
+    return a ? { ...f, attivita: a.id } : f;
+  })];
 }

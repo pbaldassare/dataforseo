@@ -2,7 +2,7 @@
 import type postgres from "postgres";
 import { estraneo, leggi, recapiti, valuta, velocita } from "../_shared/analisi.ts";
 import { voto } from "../_shared/controlli.ts";
-import { abbina, type Conosciuta, leggiRisultati, NOMI, parola, PREZZI, richiesta, type Risultato, type Tipo } from "../_shared/dataforseo.ts";
+import { abbina, conTesto, type Conosciuta, leggiRisultati, NOMI, parola, PREZZI, richiesta, type Risultato, type Tipo } from "../_shared/dataforseo.ts";
 import { componiMail, mancanti, type Mittente } from "../_shared/mail.ts";
 import { automatico, CONTATTO, type Soggetto } from "../_shared/proposta.ts";
 
@@ -122,9 +122,9 @@ const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
           ricerche: ultime.map(({ tipo, creata_il, risultati }) => ({
             tipo,
             creata_il,
-            totale: (risultati as Risultato[]).filter((r) => !r.ai).length,
+            totale: (risultati as Risultato[]).filter((r) => !r.ai && (!r.evidenza || r.evidenza === "nome")).length,
             suoi: (risultati as Risultato[]).filter((r) => r.attivita === attivita.id),
-            primi: (risultati as Risultato[]).filter((r) => !r.ai).slice(0, 3),
+            primi: (risultati as Risultato[]).filter((r) => !r.ai && !r.evidenza).slice(0, 3),
           })),
         },
         impostazioni: (await sql`select nome, telefono, presentazione, email, mittente, link from impostazioni`)[0],
@@ -164,7 +164,7 @@ const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
       speso: await spesoQuestoMese(sql),
       limite: (await sql`select limite_usd from impostazioni`)[0].limite_usd,
       categorie: await sql`select comune, categoria, min(settore) as settore, count(*)::int as attivita from attivita where categoria is not null group by 1, 2 order by 4 desc, 2`,
-      ultime: await sql`select distinct on (parola, tipo) parola, tipo, creata_il, risultati from ricerche where risultati is not null order by parola, tipo, creata_il desc`,
+      ultime: await sql`select distinct on (parola, tipo) parola, tipo, creata_il, costo, risultati from ricerche where risultati is not null order by parola, tipo, creata_il desc`,
     })),
 
   async credito(_, c) {
@@ -183,21 +183,26 @@ const azioni: Record<string, (d: Dati, c: Contesto) => Promise<unknown>> = {
       if (!parole.length) throw new Rifiuto("Comune o categoria sconosciuti.");
       const [centro] = await sql<{ lat: number; lon: number }[]>`select avg(lat) as lat, avg(lon) as lon from attivita where comune = ${comune}`;
       const chiave = tipo === "volumi" ? parola("tutte", comune) : parole[0];
-      if ((await sql`select from ricerche where parola = ${chiave} and tipo = ${tipo} and risultati is not null and creata_il > now() - interval '7 days'`).length) return { parole, centro, nuova: null };
       // Riga bloccata: due ricerche insieme fanno i conti una dopo l'altra.
       const [{ limite_usd }] = await sql`select limite_usd from impostazioni for update`;
+      if ((await sql`select from ricerche where parola = ${chiave} and tipo = ${tipo} and risultati is not null and creata_il > now() - interval '7 days'`).length) return { parole, centro, nuova: null };
+      if (conTesto(tipo) && (await sql`select from ricerche where parola = ${chiave} and tipo = ${tipo} and risultati is null and costo > 0 and creata_il > now() - interval '150 seconds'`).length)
+        throw new Rifiuto("Ricerca già avviata. Attendi qualche minuto prima di riprovare per evitare un doppio addebito.", 409);
       const speso = await spesoQuestoMese(sql);
       if (speso + PREZZI[tipo] > limite_usd) throw new Rifiuto(`Limite del mese raggiunto: spesi ${speso.toFixed(3)} dollari su ${limite_usd}. Puoi alzarlo nelle impostazioni.`, 409);
       return { parole, centro, nuova: (await sql`insert into ricerche (tipo, parola, costo) values (${tipo}, ${chiave}, ${PREZZI[tipo]}) returning id`)[0].id as number };
     });
     if (!nuova) return { nuova: false };
     // Se la risposta non arriva o è vuota, la riga resta con il costo previsto: DataForSEO potrebbe averla addebitata.
-    const r = await dataforseo(c, ...richiesta(tipo, parole, centro));
-    const risultati = r.codice === 20000 ? leggiRisultati(tipo, r.result) : null;
+    const r = await dataforseo(c, ...richiesta(tipo, parole, centro, comune));
+    const righe = r.codice === 20000 ? leggiRisultati(tipo, r.result) : null;
+    const vuota = conTesto(tipo) && righe?.length === 0;
+    const risultati = vuota ? null : righe;
     await c.dentro(async (sql) => {
-      const letti = risultati && tipo !== "volumi" ? abbina(risultati as Risultato[], await sql<Conosciuta[]>`select id, nome, telefono, cellulare, sito, catena, lat, lon from attivita order by comune <> ${comune}`) : risultati;
+      const letti = risultati && tipo !== "volumi" ? abbina(risultati as Risultato[], await sql<Conosciuta[]>`select id, nome, telefono, cellulare, sito, catena, lat, lon, comune from attivita where ${!conTesto(tipo)} or comune = ${comune} order by comune <> ${comune}`, comune) : risultati;
       await sql`update ricerche set costo = coalesce(${r.costo}::numeric, costo), risultati = ${letti ? sql.json(letti as never) : null} where id = ${nuova}`;
     });
+    if (vuota) throw new Rifiuto(`${NOMI[tipo]} non ha restituito testo utilizzabile. Controlla la spesa prima di riprovare.`, 502);
     if (!risultati) throw new Rifiuto(spiega(r.codice, r.messaggio), 502);
     return { nuova: true, costo: r.costo, nome: NOMI[tipo] };
   },

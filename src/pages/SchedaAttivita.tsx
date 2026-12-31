@@ -9,7 +9,7 @@ import { data as giorno, maiuscola, numero, telefono } from "../lib/formato.ts";
 import { creaReport, scarica } from "../report/crea.tsx";
 import { statoSito } from "./ElencoAttivita.tsx";
 import { AREE, CONTROLLI, problemi, riempi, type Area, type Esiti } from "../../supabase/functions/_shared/controlli.ts";
-import { NOMI } from "../../supabase/functions/_shared/dataforseo.ts";
+import { conTesto, NOMI } from "../../supabase/functions/_shared/dataforseo.ts";
 import { componiMail, mancanti } from "../../supabase/functions/_shared/mail.ts";
 import { automatico, componiWhatsapp, CONTATTO, copione, gruppo } from "../../supabase/functions/_shared/proposta.ts";
 
@@ -101,7 +101,7 @@ export default function SchedaAttivita() {
               {a.sito && !a.catena && <Bottone variante="bordo" className="mt-4" attesa={analizza.isPending} onClick={() => analizza.mutate()}>Leggi il sito</Bottone>}
             </div>
           )}
-          <Visibile v={s.visibilita} />
+          <Visibile v={s.visibilita} categoria={a.categoria} comune={a.comune} />
         </div>
 
         <aside className="space-y-6">
@@ -289,12 +289,17 @@ export function dove(v: Visibilita) {
   return v.ricerche.flatMap(({ tipo, suoi, totale }) => {
     const suo = suoi.find((r) => !r.ai), stelle = suo?.stelle ? `, ${suo.stelle.toLocaleString("it-IT")} stelle con ${numero(suo.recensioni ?? 0)} recensioni` : "";
     if (tipo === "chatgpt") return [{ nome: NOMI[tipo], ok: Boolean(suo), testo: suo ? "Citata nella risposta" : "Non citata nella risposta" }];
+    if (conTesto(tipo)) {
+      const nome = suoi.some(r => r.evidenza === "nome"), sito = suoi.some(r => r.evidenza === "fonte");
+      const testo = nome && sito ? "Nome nel testo e sito tra le fonti" : nome ? "Nome rilevato nel testo" : sito ? "Sito tra le fonti" : "Nessuna corrispondenza rilevata";
+      return [{ nome: NOMI[tipo], ok: nome || sito, testo }];
+    }
     const riga = { nome: NOMI[tipo], ok: Boolean(suo), testo: suo ? `${suo.posto}° posto ${tipo === "google" ? "nella prima pagina" : `su ${totale}`}${stelle}` : `Non compare nei primi ${totale} risultati` };
     return tipo === "google" && suoi.some((r) => r.ai) ? [riga, { nome: "Risposta AI di Google", ok: true, testo: "Citata tra le fonti" }] : [riga];
   });
 }
 
-function Visibile({ v }: { v: Visibilita }) {
+function Visibile({ v, categoria, comune }: { v: Visibilita; categoria: string | null; comune: string }) {
   const righe = dove(v), primi = v.ricerche.find((r) => r.tipo === "mappa")?.primi ?? [];
   return (
     <Sezione titolo="Dove compare">
@@ -318,6 +323,7 @@ function Visibile({ v }: { v: Visibilita }) {
           {primi.length > 0 && <p className="mt-3 text-[13px] text-muted-foreground">Prime su Google Maps: {primi.map((r) => r.nome).join(", ")}.</p>}
         </>
       )}
+      {categoria && <Link className="link mt-3 inline-block" to={`/ricerche?${new URLSearchParams({ categoria, comune, canale: "ai" })}`}>Confronta ChatGPT, Gemini e Claude</Link>}
     </Sezione>
   );
 }

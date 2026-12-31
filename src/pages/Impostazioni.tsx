@@ -32,7 +32,7 @@ export default function Impostazioni() {
         </Sezione>
         <div className="space-y-6">
           <Sezione titolo="DataForSEO" azioni={<Stato ok={data.collegati.dataforseo} />}>
-            {data.collegati.dataforseo ? <p>Le ricerche su Google, Maps e ChatGPT sono attive.</p> : <ComeCollegare />}
+            {data.collegati.dataforseo ? <p>DataForSEO gestisce Google, Maps, ChatGPT, Gemini e Claude. Il costo di Claude varia in base alla risposta e alle ricerche web.</p> : <ComeCollegare />}
           </Sezione>
           <Sezione titolo="Velocità dei siti" azioni={<Stato ok={data.collegati.pagespeed} />}>
             {data.collegati.pagespeed ? (

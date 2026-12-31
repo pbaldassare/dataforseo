@@ -1,14 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDeferredValue, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Attesa, Bottone, cx, Finestra, Intestazione, Riquadro, Sezione } from "../components/ui.tsx";
 import { chiama, type Ricerche as Dati } from "../lib/api.ts";
 import { data as giorno, dollari, normalizza, numero } from "../lib/formato.ts";
 import { Pagine } from "./ElencoAttivita.tsx";
-import { NOMI, parola, PREZZI, type Risultato, type Tipo, type Volume } from "../../supabase/functions/_shared/dataforseo.ts";
+import { conTesto, MOTORI, NOMI, parola, PREZZI, type Risultato, type Tipo, type Volume } from "../../supabase/functions/_shared/dataforseo.ts";
 
-const MOTORI = ["mappa", "google", "chatgpt"] as const;
 const PER_PAGINA = 25;
 const progetto = new URL(import.meta.env.VITE_SUPABASE_URL).hostname.split(".")[0];
 
@@ -46,14 +45,19 @@ export function ComeCollegare() {
 export default function Ricerche() {
   const cache = useQueryClient();
   const { data, error, refetch } = useQuery({ queryKey: ["ricerche"], queryFn: () => chiama<Dati>("ricerche") });
-  const [q, setQ] = useState(""), filtro = useDeferredValue(normalizza(q.trim()));
+  const [parametri] = useSearchParams();
+  const [q, setQ] = useState(parametri.get("categoria") ?? ""), filtro = useDeferredValue(normalizza(q.trim()));
   const [pagina, setPagina] = useState(1);
-  const [scelto, setScelto] = useState<string>();
+  const [scelto, setScelto] = useState(parametri.get("comune"));
+  const [canale, setCanale] = useState(parametri.get("canale") === "ai" ? "ai" : "tutti");
+  const motori = MOTORI.filter(m => canale === "tutti" || (canale === "ai" ? m !== "google" && m !== "mappa" : m === "google" || m === "mappa"));
+  const [conferma, setConferma] = useState<{ categoria: string; comune: string }>();
   const [aperta, setAperta] = useState<string>();
   const cerca = useMutation({
     mutationFn: (d: { tipo: Tipo; comune: string; categoria?: string }) => chiama<{ nuova: boolean; costo?: number }>("cerca", d),
     onSuccess: (r) => {
-      toast.success(r.nuova ? `Fatto: spesi ${dollari(r.costo!)}.` : "C'era già una ricerca di questa settimana: nessuna spesa.");
+      toast.success(!r.nuova ? "Ricerca già disponibile. Nessuna spesa." : r.costo == null ? "Ricerca completata. Costo da verificare." : `Spesi ${dollari(r.costo)}.`);
+      if (r.nuova) credito.reset();
       return cache.invalidateQueries();
     },
     onError: (e) => (toast.error(e.message), void cache.invalidateQueries({ queryKey: ["ricerche"] })),
@@ -62,7 +66,7 @@ export default function Ricerche() {
   if (!data) return <Attesa errore={error} riprova={refetch} />;
 
   const ultima = (chiave: string, tipo: Tipo) => data.ultime.find((u) => u.parola === chiave && u.tipo === tipo);
-  const comuni = [...new Set(data.categorie.map((c) => c.comune))].sort(), comune = scelto ?? comuni[0];
+  const comuni = [...new Set(data.categorie.map((c) => c.comune))].sort(), comune = scelto && comuni.includes(scelto) ? scelto : comuni[0];
   const volumi = new Map((ultima(parola("tutte", comune), "volumi")?.risultati as Volume[] | undefined)?.map((v) => [v.parola, v.volume]));
   const righe = data.categorie.filter((c) => c.comune === comune && (!filtro || normalizza(c.categoria + " " + c.settore).includes(filtro)));
   const pagine = Math.max(1, Math.ceil(righe.length / PER_PAGINA)), qui = Math.min(pagina, pagine);
@@ -70,7 +74,7 @@ export default function Ricerche() {
 
   return (
     <>
-      <Intestazione titolo="Ricerche" sotto="Chi esce su Google, Google Maps e ChatGPT. Una ricerca vale per tutte le attività di quella categoria nel comune." />
+      <Intestazione titolo="Ricerche" sotto="Confronta Google, Maps, ChatGPT, Gemini e Claude tramite DataForSEO. Ogni ricerca vale per tutta la categoria nel comune per sette giorni." />
       {!data.collegato && (
         <section aria-label="Collegare DataForSEO" className="mb-6 rounded-xl border border-warning/40 bg-warning/10 px-6 py-5">
           <h2 className="mb-2 text-[17px] font-semibold">DataForSEO non è ancora collegato</h2>
@@ -90,7 +94,7 @@ export default function Ricerche() {
         titolo="Che cosa cercano le persone"
         piatta
         azioni={
-          <Bottone variante="bordo" disabled={!data.collegato} attesa={inCorso("volumi")} onClick={() => cerca.mutate({ tipo: "volumi", comune })}>
+          <Bottone variante="bordo" disabled={!data.collegato || cerca.isPending} attesa={inCorso("volumi")} onClick={() => cerca.mutate({ tipo: "volumi", comune })}>
             {NOMI.volumi} per tutte · {dollari(PREZZI.volumi)}
           </Bottone>
         }
@@ -102,15 +106,21 @@ export default function Ricerche() {
             ))}
           </select>
           <input type="search" aria-label="Cerca una categoria" placeholder="Cerca una categoria…" value={q} onChange={(e) => (setQ(e.target.value), setPagina(1))} className="campo max-w-sm" />
+          <select aria-label="Canali di ricerca" value={canale} onChange={e => setCanale(e.target.value)} className="campo max-w-48">
+            <option value="tutti">Tutti i canali</option>
+            <option value="google">Google e Maps</option>
+            <option value="ai">Assistenti AI</option>
+          </select>
         </div>
+        {cerca.isPending && <p role="status" className="border-b bg-muted px-6 py-3 text-sm">Ricerca in corso su {NOMI[cerca.variables.tipo]}. Può richiedere fino a due minuti.</p>}
         <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Ricerche per categoria">
-          <table className="w-full min-w-[820px]">
+          <table className={cx("w-full", canale === "tutti" ? "min-w-[1080px]" : "min-w-[760px]")}>
             <thead className="bg-muted text-left">
               <tr className="[&>th]:px-3 [&>th]:py-3 first:[&>th]:pl-6">
                 <th scope="col" className="etichetta">Ricerca</th>
                 <th scope="col" className="etichetta text-right">Attività</th>
                 <th scope="col" className="etichetta text-right">Al mese</th>
-                {MOTORI.map((m) => <th key={m} scope="col" className="etichetta">{NOMI[m]}</th>)}
+                {motori.map((m) => <th key={m} scope="col" className="etichetta">{NOMI[m]}</th>)}
               </tr>
             </thead>
             <tbody className="divide-y">
@@ -123,14 +133,14 @@ export default function Ricerche() {
                     </th>
                     <td className="text-right tabular-nums">{numero(attivita)}</td>
                     <td className="text-right tabular-nums">{volume == null ? "—" : numero(volume)}</td>
-                    {MOTORI.map((tipo) => {
+                    {motori.map((tipo) => {
                       const u = ultima(chiave, tipo);
                       return (
                         <td key={tipo}>
                           {u && <span className="block text-[13px] text-muted-foreground">Fatta il {giorno(u.creata_il)}</span>}
                           {(!u || Date.now() - Date.parse(u.creata_il) > 7 * 864e5) && (
-                            <Bottone variante="bordo" className="h-9 px-3 text-[13px]" disabled={!data.collegato || cerca.isPending} attesa={inCorso(tipo, categoria)} aria-label={`Cerca ${chiave} su ${NOMI[tipo]}`} onClick={() => cerca.mutate({ tipo, comune, categoria })}>
-                              {u ? "Rifai" : "Cerca"} · {dollari(PREZZI[tipo])}
+                            <Bottone variante="bordo" className="h-9 whitespace-nowrap px-3 text-[13px]" disabled={!data.collegato || cerca.isPending} attesa={inCorso(tipo, categoria)} aria-label={`Cerca ${chiave} su ${NOMI[tipo]}`} onClick={() => tipo === "claude" ? setConferma({ comune, categoria }) : cerca.mutate({ tipo, comune, categoria })}>
+                              {u ? "Rifai" : "Cerca"} · {tipo === "claude" && "≈ "}{dollari(PREZZI[tipo])}
                             </Bottone>
                           )}
                         </td>
@@ -146,6 +156,18 @@ export default function Ricerche() {
       </Sezione>
       {righe.length > 0 && <Pagine pagina={qui} pagine={pagine} totale={righe.length} per={PER_PAGINA} vai={setPagina} />}
       {aperta && <Risultati chiave={aperta} dati={data} chiudi={() => setAperta(undefined)} />}
+      {conferma && (
+        <Finestra titolo="Cerca con Claude" chiudi={() => setConferma(undefined)}>
+          <div className="space-y-4">
+            <p className="font-medium">Mi consigli {parola(conferma.categoria, conferma.comune)}?</p>
+            <p>DataForSEO interroga Claude Haiku 4.5 con ricerca web. L’app riserva {dollari(PREZZI.claude)} sul budget mensile. Il costo effettivo dipende dal testo e dalle ricerche web e può superare la stima e il budget residuo.</p>
+            <div className="flex flex-wrap justify-end gap-3">
+              <Bottone variante="bordo" onClick={() => setConferma(undefined)}>Annulla</Bottone>
+              <Bottone disabled={cerca.isPending} onClick={() => { cerca.mutate({ tipo: "claude", ...conferma }); setConferma(undefined); }}>Avvia ricerca</Bottone>
+            </div>
+          </div>
+        </Finestra>
+      )}
     </>
   );
 }
@@ -160,8 +182,9 @@ function Risultati({ chiave, dati, chiudi }: { chiave: string; dati: Dati; chiud
           return (
             <section key={tipo}>
               <h2 className="mb-2 font-semibold">
-                {NOMI[tipo]} <span className="font-normal text-muted-foreground">il {giorno(u.creata_il)}</span>
+                {NOMI[tipo]} <span className="font-normal text-muted-foreground">il {giorno(u.creata_il)}{u.costo != null && ` · ${dollari(u.costo)}`}</span>
               </h2>
+              {conTesto(tipo) ? <RispostaAI righe={righe} /> : <>
               {!righe.length && <p className="text-muted-foreground">Nessun risultato.</p>}
               <ol className="divide-y rounded-lg border">
                 {righe.slice(0, 20).map((r, i) => (
@@ -176,10 +199,30 @@ function Risultati({ chiave, dati, chiudi }: { chiave: string; dati: Dati; chiud
                 ))}
               </ol>
               {righe.length > 20 && <p className="mt-2 text-[12px] text-muted-foreground">Primi 20 di {numero(righe.length)}.</p>}
+              </>}
             </section>
           );
         })}
       </div>
     </Finestra>
+  );
+}
+
+function RispostaAI({ righe }: { righe: Risultato[] }) {
+  const risposta = righe.find(r => r.evidenza === "risposta");
+  const nomi = righe.filter(r => r.evidenza === "nome"), fonti = righe.filter(r => r.evidenza === "fonte");
+  return (
+    <div className="space-y-3 rounded-lg border p-4 text-sm">
+      {risposta?.modello && <p className="text-muted-foreground">{risposta.modello}</p>}
+      <p className="whitespace-pre-wrap break-words">{risposta?.nome}</p>
+      <h3 className="font-semibold">Nomi riconosciuti nel comune</h3>
+      {nomi.length ? <ul className="flex flex-wrap gap-3">{nomi.map(r =>
+        <li key={r.attivita}><Link className="link" to={`/attivita/${encodeURIComponent(r.attivita!)}`}>{r.nome}</Link></li>
+      )}</ul> : <p>Nessun nome riconosciuto automaticamente.</p>}
+      <h3 className="font-semibold">Fonti citate</h3>
+      {fonti.length ? <ul className="list-disc space-y-1 break-words pl-5">{fonti.map(r =>
+        <li key={r.url}>{r.url && /^https?:\/\//i.test(r.url) ? <a href={r.url} target="_blank" rel="noopener noreferrer" className="link">{r.nome}</a> : r.nome} · {r.dominio}</li>
+      )}</ul> : <p>La risposta non include fonti.</p>}
+    </div>
   );
 }

@@ -1,8 +1,8 @@
-// Chi esce su Google, Google Maps e ChatGPT per una categoria in un comune, chiesto a DataForSEO da questo PC.
+// Ricerche locali tramite DataForSEO. Aggiungere "gemini" o "claude" per interrogare solo quel motore.
 // npm run posizioni                                               solo il credito, gratis
 // npm run posizioni -- "agenzia immobiliare" "Desenzano del Garda"    circa 0,012 dollari
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { abbina, type Conosciuta, leggiRisultati, NOMI, parola, PREZZI, richiesta, type Risultato, type Tipo } from "../supabase/functions/_shared/dataforseo.ts";
+import { abbina, conTesto, type Conosciuta, leggiRisultati, MOTORI, NOMI, parola, PREZZI, richiesta, type Risultato } from "../supabase/functions/_shared/dataforseo.ts";
 import { chiedi } from "./chiedi.ts";
 import { sql, token } from "./database.ts";
 
@@ -20,7 +20,9 @@ function esci(messaggio: string): never {
   process.exit(1);
 }
 
-const [categoria, comune] = process.argv.slice(2);
+const [categoria, comune, ...scelti] = process.argv.slice(2);
+const motori = MOTORI.filter(m => (scelti.length ? scelti : ["google", "mappa", "chatgpt"]).includes(m));
+if (scelti.length && motori.length !== new Set(scelti).size) esci(`Motori ammessi: ${MOTORI.join(", ")}.`);
 if (!categoria) {
   const { result } = await chiedi("appendix/user_data").catch((e) => esci(e.message));
   console.log(`Collegato. Credito: ${result?.[0]?.money?.balance ?? "sconosciuto"} dollari.`);
@@ -32,20 +34,21 @@ mkdirSync("dati/posizioni", { recursive: true });
 const cercata = parola(categoria, comune);
 if (!token) console.log("Senza SUPABASE_ACCESS_TOKEN i risultati restano solo in dati/posizioni. Rilanciando con il token si salvano, senza ripagarli.");
 // Come nell'app: a parità di nome vince l'attività del comune cercato.
-const conosciute = (token ? await sql("select id, nome, telefono, cellulare, sito, catena, lat, lon from dataforseo.attivita order by comune <> :dati #>> '{}'", comune) : []) as Conosciuta[];
-await Promise.all((["google", "mappa", "chatgpt"] satisfies Tipo[]).map(async (tipo) => {
+const conosciute = (token ? await sql("select id, nome, telefono, cellulare, sito, catena, lat, lon, comune from dataforseo.attivita order by comune <> :dati #>> '{}'", comune) : []) as Conosciuta[];
+await Promise.all(motori.map(async (tipo) => {
   const file = `dati/posizioni/${cercata.toLowerCase().replace(/[^\p{L}\d]+/gu, "-")}-${tipo}.json`;
   // Una ricerca vale una settimana, per non pagarla due volte.
   const fresca = existsSync(file) && Date.now() - statSync(file).mtimeMs < SETTIMANA;
   try {
     if (!fresca) {
-      const { costo, result } = await chiedi(...richiesta(tipo, [cercata], centro));
+      const { costo, result } = await chiedi(...richiesta(tipo, [cercata], centro, comune));
       // La risposta intera è già pagata: si salva prima di leggerla.
       writeFileSync(file, JSON.stringify({ cercata, tipo, giorno: new Date().toISOString(), costo, result }));
     }
     const { costo, giorno, result } = JSON.parse(readFileSync(file, "utf8"));
-    const risultati = abbina(leggiRisultati(tipo, result) as Risultato[], conosciute);
-    const righe = risultati.slice(0, 20).map((x) => `  ${x.posto}. ${x.nome}${x.dominio ? ` (${x.dominio})` : ""}${x.stelle ? ` ${x.stelle} stelle, ${x.recensioni ?? 0} recensioni` : ""}${x.ai ? " [risposta AI]" : ""}`);
+    const risultati = abbina(leggiRisultati(tipo, result) as Risultato[], conosciute, comune);
+    if (conTesto(tipo) && !risultati.length) throw new Error("Nessuna risposta testuale utilizzabile.");
+    const righe = risultati.slice(0, 20).map((x) => `  ${x.evidenza ?? x.posto}. ${x.nome}${x.dominio ? ` (${x.dominio})` : ""}${x.stelle ? ` ${x.stelle} stelle, ${x.recensioni ?? 0} recensioni` : ""}${x.ai ? " [risposta AI]" : ""}`);
     if (token)
       await sql(
         `insert into dataforseo.ricerche (tipo, parola, costo, risultati, creata_il) select n.* from jsonb_to_record(:dati) as n(tipo text, parola text, costo numeric, risultati jsonb, creata_il timestamptz)

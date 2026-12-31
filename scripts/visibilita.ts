@@ -1,28 +1,28 @@
-// Quante volte un'attività esce davvero su Google (siti, mappa, risposte pronte, AI) e quante volte ChatGPT la nomina.
-// npm run visibilita -- <cartella in dati/report/sorgenti>, che contiene misure.json: { sito, nome, centro, google: [], chatgpt: [] }
-// Circa 0,004-0,006 dollari a ricerca. Le risposte intere restano in dati/posizioni e valgono una settimana.
+// misure.json contiene sito, nome, centro, comune e gli elenchi facoltativi google, chatgpt, gemini, claude.
+// Claude ha un costo variabile. Le risposte in dati/posizioni valgono una settimana.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { leggiRisultati, richiesta, type Risultato } from "../supabase/functions/_shared/dataforseo.ts";
+import { abbina, conTesto, leggiRisultati, richiesta, type Risultato } from "../supabase/functions/_shared/dataforseo.ts";
 import { chiedi } from "./chiedi.ts";
 
 const cartella = `dati/report/sorgenti/${process.argv[2]}`;
-const { sito, nome, centro, google, chatgpt } = JSON.parse(readFileSync(`${cartella}/misure.json`, "utf8"));
+const misure = JSON.parse(readFileSync(`${cartella}/misure.json`, "utf8"));
+const { sito, nome, centro, comune } = misure;
+const motori = ["google", "chatgpt", "gemini", "claude"] as const;
+type Canale = typeof motori[number];
 mkdirSync("dati/posizioni", { recursive: true });
 const cita = (x: unknown) => { const s = JSON.stringify(x ?? "").toLowerCase(); return s.includes(sito.toLowerCase()) || s.includes(nome.toLowerCase()); };
 
-async function risposta(tipo: "google" | "chatgpt", testo: string) {
+async function risposta(tipo: Canale, testo: string) {
   const file = `dati/posizioni/${testo.toLowerCase().replace(/[^\p{L}\d]+/gu, "-")}-${tipo}.json`;
   if (!existsSync(file) || Date.now() - statSync(file).mtimeMs > 7 * 864e5) {
-    const [percorso, corpo] = richiesta(tipo, [testo], centro);
-    // Una domanda scritta per intero va fatta così com'è.
-    const { costo, result } = await chiedi(percorso, testo.endsWith("?") ? { ...corpo, keyword: testo } : corpo);
+    const { costo, result } = await chiedi(...richiesta(tipo, [testo], centro, comune));
     writeFileSync(file, JSON.stringify({ cercata: testo, tipo, giorno: new Date().toISOString(), costo, result }));
   }
   const { costo, giorno, result } = JSON.parse(readFileSync(file, "utf8"));
   return { costo, giorno, result, items: (result?.[0]?.items ?? []) as any[] };
 }
 
-const lavori = [...google.map((t: string) => ["google", t]), ...chatgpt.map((t: string) => ["chatgpt", t])] as ["google" | "chatgpt", string][];
+const lavori = motori.flatMap(tipo => (misure[tipo] ?? []).map((t: string) => [tipo, t])) as [Canale, string][];
 const esiti: Record<string, unknown>[] = Array(lavori.length);
 let prossimo = 0;
 await Promise.all(Array.from({ length: 4 }, async () => {
@@ -31,6 +31,14 @@ await Promise.all(Array.from({ length: 4 }, async () => {
     try {
       const { costo, giorno, result, items } = await risposta(tipo, testo);
       const risultati = leggiRisultati(tipo, result) as Risultato[];
+      if (conTesto(tipo)) {
+        if (!risultati.length) throw new Error("Nessuna risposta testuale utilizzabile.");
+        const righe = abbina(risultati, [{ id: "sito", nome, sito, comune, catena: false, telefono: null, cellulare: null, ...centro }]);
+        const fonti = righe.filter(r => r.evidenza === "fonte");
+        esiti[i] = { tipo, testo, giorno, costo, risposta: righe[0].nome, modello: righe[0].modello,
+          nominata: righe.some(r => r.evidenza === "nome"), sito_citato: fonti.some(r => r.attivita), fonti: fonti.map(r => r.url) };
+        continue;
+      }
       const di = (t: string) => items.filter((x) => x.type === t);
       esiti[i] = tipo === "chatgpt"
         ? { tipo, testo, giorno, costo, // Nominata nella risposta è diverso da «sito letto mentre cercava».

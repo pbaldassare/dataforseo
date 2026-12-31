@@ -12,10 +12,10 @@ Questa repo è pubblica: qui non vanno nomi di attività, recapiti o chiavi.
 
 Se le credenziali cambiano, aggiornare solo `DATAFORSEO_LOGIN` e `DATAFORSEO_PASSWORD`. Usare i due valori separati. La funzione prepara già l'intestazione di autenticazione in Base64.
 
-## 2. Fare la prima prova
+## 2. Confrontare la visibilità locale
 
-- [ ] In Ricerche scegliere Desenzano, cercare «agenzia immobiliare» e premere i tre pulsanti «Cerca».
-- [ ] Aprire la scheda dell'attività scelta e confrontare i controlli con «Dove compare».
+- [x] Provare Google Maps, Google e ChatGPT per una categoria di Desenzano.
+- [x] Aprire la scheda dell'attività scelta e confrontare i controlli con «Dove compare».
 - [ ] Decidere se il risultato vale una ricarica.
 
 I voti dicono quanto è preparato il sito. DataForSEO dice in che posizione esce davvero.
@@ -25,12 +25,14 @@ I voti dicono quanto è preparato il sito. DataForSEO dice in che posizione esce
 | Google Maps | 0,002 $ |
 | Google, con la risposta AI | 0,006 $ |
 | ChatGPT | 0,004 $ |
-| **Prova completa per una categoria in un comune** | **0,012 $** |
+| Google Maps, Google e ChatGPT per una categoria | 0,012 $ |
+| Gemini | 0,004 $ |
+| Claude con ricerca web | Variabile, stima di 0,05 $ |
 | Ricerche al mese, tutte le categorie di un comune | 0,09 $ |
-| Prova completa per le categorie con almeno 5 attività nel comune | circa 3,60 $ |
-| Prova completa per tutte le categorie | circa 16 $ |
+| Tre motori originari per le categorie con almeno 5 attività nel comune | circa 3,60 $ |
+| Tre motori originari per tutte le categorie | circa 16 $ |
 
-Prezzi letti il 29 dicembre 2026 sul [listino ufficiale](https://dataforseo.com/pricing). Il credito di prova è 1 $, la ricarica minima 50 $. L'app si ferma al limite scelto nelle Impostazioni, ora 1 $ al mese.
+[Listino ufficiale](https://dataforseo.com/pricing). L'app verifica il budget prima di ogni ricerca. Il costo di Claude può superare la stima. Vedi [come confrontare gli assistenti AI](README.md#confrontare-gli-assistenti-ai).
 
 ## 3. Preparare report e mail
 

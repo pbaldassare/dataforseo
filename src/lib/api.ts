@@ -60,7 +60,7 @@ export interface Ricerche {
   speso: number;
   limite: number;
   categorie: { comune: string; categoria: string; settore: string; attivita: number }[];
-  ultime: { parola: string; tipo: Tipo; creata_il: string; risultati: (Risultato | Volume)[] }[];
+  ultime: { parola: string; tipo: Tipo; creata_il: string; costo: number; risultati: (Risultato | Volume)[] }[];
 }
 export interface Impostazioni extends Mittente {
   limite_usd: number;

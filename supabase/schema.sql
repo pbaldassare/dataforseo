@@ -63,7 +63,7 @@ select distinct on (attivita_id) * from dataforseo.analisi order by attivita_id,
 -- risultati vuoto = ricerca in corso o interrotta.
 create table dataforseo.ricerche (
   id bigint generated always as identity primary key,
-  tipo text not null check (tipo in ('mappa', 'google', 'chatgpt', 'volumi')),
+  tipo text not null check (tipo in ('mappa', 'google', 'chatgpt', 'gemini', 'claude', 'volumi')),
   parola text not null,
   costo numeric not null,
   risultati jsonb,
