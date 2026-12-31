@@ -50,6 +50,25 @@ def esempio():
 
 
 class TestReport(unittest.TestCase):
+    def test_pagina_social(self):
+        dati, testi, mappa = esempio()
+        dati["social"] = {
+            "sottotitolo": "Rilevazione pubblica",
+            "facebook": {"nome": "Hotel Esempio", "url": "https://example.org/hotel", "follower": 20, "qui": 15},
+            "pagine": 10, "con_link": 0, "nota": "Nessun link.",
+            "concorrenti": [{"nome": "Hotel Due", "url": "https://example.org/due", "follower": 45}],
+            "confronto": "Due profili nello stesso comune.",
+            "instagram": {"titolo": "Instagram", "nota": "Da verificare.", "fonti": []},
+            "azioni": [["Titolo", "Testo"]] * 3,
+            "metodo": "Solo dati pubblici.",
+        }
+        pdf = Report(dati, testi, mappa).render()
+        self.assertEqual(pdf.count(b"/Type /Page\n"), 3)
+        self.assertIn(b"https://example.org/hotel", pdf)
+        dati["social"]["concorrenti"][0]["follower"] = None
+        with self.assertRaisesRegex(ValueError, "follower misurati"):
+            Report(dati, testi, mappa).render()
+
     def test_pdf(self):
         pdf = Report(*esempio()).render()
         self.assertTrue(pdf.startswith(b"%PDF-"))

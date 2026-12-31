@@ -116,7 +116,8 @@ class Report:
         self.label(L, 95, subtitle, 11, NORMAL, "#EDF9F3", 404)
         self.box(L, 794, R-L, .7, RULE)
         self.link(L, 814, self.t["autore"], self.t["link"])
-        self.label(R, 814, f"{self.t['nome']}     /     0{page}    di    02", 9, BOLD, MUTED, 315, "right")
+        pages = 3 if self.d.get("social") else 2
+        self.label(R, 814, f"{self.t['nome']}     /     0{page}    di    0{pages}", 9, BOLD, MUTED, 315, "right")
 
     def heading(self, y, text, caption):
         self.label(L, y, text, 18, SERIF, INK, 310)
@@ -240,6 +241,57 @@ class Report:
         self.label(L, 739, "FONTI E METODO", 8.7, BOLD, TEAL)
         self.para(L, 755, t["metodo"], R-L, 3, 9.3, 12, MUTED)
 
+    def social(self, s):
+        self.frame(3, "Presenza sui social", s["sottotitolo"])
+        self.heading(146, "Facebook e sito web", "Dati pubblici")
+        own = s["facebook"]
+        metrics = [
+            (numero(own["follower"]), "Follower su Facebook"),
+            (numero(own["qui"]), "Persone «state qui»"),
+            (f'{s["con_link"]} / {s["pagine"]}', "Pagine con link ai social"),
+        ]
+        if not 0 <= s["con_link"] <= s["pagine"] or s["pagine"] < 1:
+            raise ValueError("Conteggio pagine social non valido.")
+        for i, (value, label) in enumerate(metrics):
+            x = L + 178*i
+            self.box(x, 162, 165, 65, PAPER if i < 2 else "#FFF1E6", 6)
+            self.label(x+12, 193, value, 23, BOLD, TEAL if i < 2 else ORANGE, 141)
+            self.label(x+12, 213, label, 10, NORMAL, INK, 141)
+        self.para(L, 245, s["nota"], R-L, 2, 9.6, 12.5, MUTED)
+        self.heading(290, "Follower a confronto", "Facebook")
+        rows = [own, *s["concorrenti"]]
+        if not 2 <= len(rows) <= 4 or any(type(r["follower"]) is not int or r["follower"] < 0 for r in rows):
+            raise ValueError("Servono da due a quattro pagine con follower misurati.")
+        rows.sort(key=lambda r: r["follower"], reverse=True)
+        for i, r in enumerate(rows):
+            y = 321 + i * 27
+            if r is own:
+                self.box(L, y-17, R-L, 25, "#D9F3EA", 4)
+            if self.link(L+7, y, r["nome"], r["url"]) > 225:
+                raise ValueError("Abbreviare il nome della pagina Facebook.")
+            self.box(225, y-8, 262, 8, RULE, 3)
+            if r["follower"]:
+                w = 262 * r["follower"] / rows[0]["follower"]
+                self.box(225, y-8, w, 8, TEAL if r is own else "#719B9A", min(3, w/2))
+            self.label(R-7, y, numero(r["follower"]), 11, BOLD, INK, 54, "right")
+        self.para(L, 431, s["confronto"], R-L, 2, 10, 13)
+        self.box(L, 463, R-L, 77, "#FFF1E6", 6)
+        self.label(L+14, 484, s["instagram"]["titolo"], 11.6, BOLD, ORANGE, R-L-28)
+        self.para(L+14, 501, s["instagram"]["nota"], R-L-28, 2, 9.8, 12.5)
+        x = L+14
+        for label, url in s["instagram"]["fonti"]:
+            x = self.link(x, 529, label, url)
+        self.heading(572, "Dai social alla prenotazione", "Prossimi 30 giorni")
+        if len(s["azioni"]) != 3:
+            raise ValueError("Specificare tre azioni social.")
+        for i, (title, body) in enumerate(s["azioni"]):
+            y = 598 + i*48
+            self.label(L, y, f"0{i+1}", 13, BOLD, TEAL)
+            self.label(L+30, y, title, 11, BOLD, INK, R-L-30)
+            self.para(L+30, y+14, body, R-L-30, 2, 9.8, 12)
+        self.label(L, 743, "FONTI E METODO", 8.7, BOLD, TEAL)
+        self.para(L, 758, s["metodo"], R-L, 3, 9.2, 11.5, MUTED)
+
     def render(self):
         self.frame(1, self.t["nome"], self.t["sottotitolo"])
         self.scores()
@@ -248,6 +300,9 @@ class Report:
         self.frame(2, "Visibilità locale", f'Ricerca di riferimento   /   «{self.m["parola"]}»')
         self.maps()
         self.visibility()
+        if self.d.get("social"):
+            self.c.showPage()
+            self.social(self.d["social"])
         self.c.save()
         return self.buffer.getvalue()
 

@@ -81,11 +81,12 @@ Servono Node 24 o successivo, [uv](https://docs.astral.sh/uv/) e la [CLI di Supa
 
 5. Avvia l'app con `npm run dev` e apri <http://127.0.0.1:4430>.
 
-## Report di due pagine
+## Report del sito e pagina social facoltativa
 
 Il comando `uv run scripts/report.py nome-attivita` legge tre file locali nella cartella `dati/report/sorgenti/nome-attivita/`. Non interroga le API e non cambia i dati in Supabase. Un esempio con dati fittizi è in [test/test_report.py](test/test_report.py).
 
 - `dati.json` contiene gli stessi dati di `scripts/salva.ts`, inclusi ID attività, giorno e voti dell'analisi.
+- Se `dati.json` contiene anche `social`, il PDF aggiunge una terza pagina con il confronto dei follower Facebook, i link ai profili e tre azioni per il mese successivo. Usare solo pagine con conteggi disponibili, indicare la data e distinguere i profili confermati da quelli da verificare. Senza questa sezione il PDF mantiene due pagine.
 - `mappa.json` contiene parola, giorno, totale e risultati della ricerca Maps salvata. Occorrono i primi dieci risultati e la scheda abbinata all'attività. Le mediane di stelle e recensioni escludono separatamente i dati assenti.
 - `grafica.json` contiene testi, fonti, cinque conteggi tecnici, tre priorità e fino a cinque righe di visibilità a cura di chi prepara il report. Un esito nullo viene stampato come «Non misurato».
 
