@@ -14,11 +14,12 @@ Che cosa manca: [DA-FARE.md](DA-FARE.md).
 | --- | --- |
 | `scripts/importa.py` | Prende le attività da Overture Maps, le assegna a comune e settore e le carica |
 | `scripts/analizza.ts` | Legge i siti, dà i voti e trova email e cellulari |
+| `scripts/report.py` | Impagina i report dei siti analizzati con voti, grafici e confronto locale |
 | `supabase/schema.sql` | Lo spazio `dataforseo` nel database, chiuso all'esterno |
 | `supabase/functions/dataforseo` | L'unica porta verso i dati: controlla chi sei, fa le ricerche su DataForSEO e invia la mail |
 | `src/` | L'app: panoramica, elenco, mappa, scheda, ricerche e impostazioni |
 
-I voti servono solo a ordinare l'elenco: non compaiono nella scheda, nei report automatici, nelle mail o su WhatsApp. Vanno da 0 a 10. SEO: farsi trovare su Google. GEO: farsi capire e citare dalle AI. AEO: rispondere alle domande dei clienti.
+I voti da 0 a 10 servono a ordinare l'elenco e compaiono nel PDF preparato per i siti analizzati. La SEO riguarda la ricerca su Google, la GEO la leggibilità per le AI e la AEO le risposte alle domande dei clienti. I report automatici per attività senza sito o con sito guasto restano senza voti.
 
 ### Da dove vengono i voti
 
@@ -74,10 +75,21 @@ Servono Node 24 o successivo, [uv](https://docs.astral.sh/uv/) e la [CLI di Supa
    npm run posizioni -- "agenzia immobiliare" "Desenzano del Garda" gemini claude
    npm run visibilita -- nome-attivita   # le ricerche scritte in dati/report/sorgenti/nome-attivita/misure.json
    npm run tecnica -- sito.it nome-attivita   # legge le pagine della mappa del sito
-   npm run salva -- nome-attivita "dati/report/Nome attività.pdf"
+   uv run scripts/report.py nome-attivita
+   npm run salva -- nome-attivita "dati/report/output/pdf/nome-attivita-AAAA-MM-GG.pdf"
    ```
 
 5. Avvia l'app con `npm run dev` e apri <http://127.0.0.1:4430>.
+
+## Report di due pagine
+
+Il comando `uv run scripts/report.py nome-attivita` legge tre file locali nella cartella `dati/report/sorgenti/nome-attivita/`. Non interroga le API e non cambia i dati in Supabase. Un esempio con dati fittizi è in [test/test_report.py](test/test_report.py).
+
+- `dati.json` contiene gli stessi dati di `scripts/salva.ts`, inclusi ID attività, giorno e voti dell'analisi.
+- `mappa.json` contiene parola, giorno, totale e risultati della ricerca Maps salvata. Occorrono i primi dieci risultati e la scheda abbinata all'attività. Le mediane di stelle e recensioni escludono separatamente i dati assenti.
+- `grafica.json` contiene testi, fonti, cinque conteggi tecnici, tre priorità e fino a cinque righe di visibilità a cura di chi prepara il report. Un esito nullo viene stampato come «Non misurato».
+
+Verificare il PDF prima di usare `npm run salva`, che aggiorna analisi, dati e PDF per la stessa attività e lo stesso giorno. La cartella `dati/` resta fuori da Git.
 
 ## Chiavi
 
