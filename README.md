@@ -81,6 +81,12 @@ Servono Node 24 o successivo, [uv](https://docs.astral.sh/uv/) e la [CLI di Supa
 
 5. Avvia l'app con `npm run dev` e apri <http://127.0.0.1:4430>.
 
+## Link social di Overture Maps
+
+L'importatore usa il campo [socials](https://docs.overturemaps.org/schema/reference/places/place/) e recupera anche i link social riconoscibili in `websites`. Per ogni attività salva in `attivita.social_overture` la versione disponibile e i link con campo e ID di origine, anche dalle schede accorpate. Un elenco vuoto indica che non sono stati trovati link. Il valore SQL `NULL` indica che la scheda non è stata controllata. I link possono riferirsi anche a contenuti o a una catena e vanno verificati.
+
+Su un database già installato senza il campo, eseguire una volta `alter table dataforseo.attivita add column if not exists social_overture jsonb`. Il comando `npm run importa -- --solo-social` aggiorna solo questo campo per ID e comune delle attività esistenti, usando i file locali come l'importazione completa. Per leggere un nuovo rilascio, archiviare prima `dati/places.parquet`, `dati/places.release` e `dati/areas.parquet`. Nessun profilo costituisce consenso al contatto.
+
 ## Report del sito e pagina social facoltativa
 
 Il comando `uv run scripts/report.py nome-attivita` legge tre file locali nella cartella `dati/report/sorgenti/nome-attivita/`. Non interroga le API e non cambia i dati in Supabase. Un esempio con dati fittizi è in [test/test_report.py](test/test_report.py).

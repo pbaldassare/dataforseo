@@ -44,7 +44,10 @@ export interface Visibilita {
   ricerche: { tipo: Tipo; creata_il: string; totale: number; suoi: Risultato[]; primi: Risultato[] }[];
 }
 export interface Scheda {
-  attivita: Omit<Attivita, "consenso" | "inviata" | "contatto" | "richiamo"> & { cellulare_sito: string | null; email_sito: string | null; giorno: string | null; controlli: Esiti | null };
+  attivita: Omit<Attivita, "consenso" | "inviata" | "contatto" | "richiamo"> & {
+    cellulare_sito: string | null; email_sito: string | null; giorno: string | null; controlli: Esiti | null;
+    social_overture: { versione: string | null; profili: { url: string; fonte: "socials" | "websites"; id: string }[] } | null;
+  };
   storia: ({ giorno: string } & Record<Area, number>)[];
   contatto: { stato: StatoContatto; note: string; richiamo: string | null };
   vicini: Vicini;

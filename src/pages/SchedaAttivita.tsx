@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, Download, FileText, Mail, MessageCircle, Minus, RefreshCw, X } from "lucide-react";
+import { Check, ChevronDown, Download, ExternalLink, FileText, Mail, MessageCircle, Minus, RefreshCw, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -7,6 +7,7 @@ import { Attesa, Bottone, Campo, Finestra, Percorso, Pillola, Sezione, stileBott
 import { chiama, type Scheda, type Visibilita } from "../lib/api.ts";
 import { data as giorno, maiuscola, numero, telefono } from "../lib/formato.ts";
 import { creaReport, scarica } from "../report/crea.tsx";
+import { linkSocial } from "../lib/social.ts";
 import { statoSito } from "./ElencoAttivita.tsx";
 import { AREE, CONTROLLI, problemi, riempi, type Area, type Esiti } from "../../supabase/functions/_shared/controlli.ts";
 import { conTesto, NOMI } from "../../supabase/functions/_shared/dataforseo.ts";
@@ -66,6 +67,7 @@ export default function SchedaAttivita() {
   if (!s) return <Attesa errore={error} riprova={refetch} />;
   const a = s.attivita, perche = statoSito(a), consenso = s.consensi.find((c) => !c.revocato_il), tipo = gruppo(a), basta = s.contatto.stato === "no";
   const pronto = s.report.length > 0 || automatico(a);
+  const social = linkSocial(a.social_overture?.profili ?? []);
 
   return (
     <>
@@ -90,6 +92,16 @@ export default function SchedaAttivita() {
             </a>
           )}
         </div>
+        {social.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+            <span className="text-muted-foreground">Social da Overture Maps · Da verificare</span>
+            {social.map(({ nome, url }) => (
+              <a key={url} href={url} target="_blank" rel="noreferrer" title={url} className="link inline-flex items-center gap-1">
+                {nome}<ExternalLink aria-hidden className="h-3.5 w-3.5" />
+              </a>
+            ))}
+          </div>
+        )}
       </header>
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">

@@ -43,7 +43,9 @@ create table dataforseo.attivita (
   lat double precision not null,
   lon double precision not null,
   affidabilita real,
-  fonte text
+  fonte text,
+  -- NULL = non ancora letto. Un elenco vuoto indica che Overture non riporta profili.
+  social_overture jsonb
 );
 
 create table dataforseo.analisi (

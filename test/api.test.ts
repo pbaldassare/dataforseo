@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { valuta } from "../supabase/functions/_shared/analisi.ts";
 import { attivita, banco } from "./banco.ts";
+import { linkSocial } from "../src/lib/social.ts";
 
 const PDF = "JVBERi0" + "A".repeat(40);
 let b: Awaited<ReturnType<typeof banco>>;
@@ -17,6 +18,24 @@ before(async () => {
   await b.db.query("insert into dataforseo.analisi (attivita_id, seo, geo, aeo, controlli) values ('a', 3, 4, 5, $1)", [JSON.stringify(controlli)]);
 });
 after(() => b.chiudi());
+
+test("scheda senza sito: link Overture distinti dal consenso e filtrati per dominio", async () => {
+  const social = { versione: "2026-12-16.0", profili: [{ id: "b", fonte: "socials", url: "http://www.facebook.com/456" }] };
+  await b.db.query("update dataforseo.attivita set social_overture=$1 where id='b'", [JSON.stringify(social)]);
+  const scheda = await b.chiedi("scheda", { id: "b" });
+  assert.deepEqual(scheda.attivita.social_overture, social);
+  assert.equal(scheda.attivita.sito, null);
+  assert.deepEqual(scheda.consensi, []);
+  assert.deepEqual(linkSocial([
+    ...social.profili, { url: "https://www.facebook.com/456" }, { url: "https://facebook.com.altro.test/1" },
+    { url: "https://www.linkedin.com/company/12/admin/notifications/all/" }, { url: "javascript:alert(1)" },
+    { url: "https://www.instagram.com/barblu/" },
+  ]), [
+    { nome: "Facebook", url: "https://www.facebook.com/456" },
+    { nome: "LinkedIn", url: "https://www.linkedin.com/company/12/" },
+    { nome: "Instagram", url: "https://www.instagram.com/barblu/" },
+  ]);
+});
 
 test("entra solo chi è abilitato", async () => {
   assert.equal((await b.chiedi("elenco", {}, null)).stato, 401);

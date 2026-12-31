@@ -6,6 +6,7 @@
 
     uv run scripts/importa.py            mostra che cosa caricherebbe
     uv run scripts/importa.py --carica   scrive nel database
+    uv run scripts/importa.py --solo-social   aggiorna solo i social delle attività esistenti
 
 Le attività già presenti vengono aggiornate; analisi, consensi e invii restano.
 Per altri comuni: aggiungerli a COMUNI, allargare il RIQUADRO e cancellare dati/*.parquet.
@@ -43,6 +44,27 @@ def dominio(url):
     return host[4:] if host.startswith("www.") else host
 
 
+RETI = {"facebook.com", "fb.com", "instagram.com", "twitter.com", "x.com", "tiktok.com", "linkedin.com",
+        "pinterest.com", "pinterest.it", "youtube.com", "threads.net", "threads.com", "linktr.ee"}
+
+
+def profili_social(schede, versione):
+    """Conserva i link pubblicati da Overture con la fonte, anche se la scheda è stata accorpata."""
+    profili = {}
+    for campo, fonte in [("socials", "socials"), ("siti", "websites")]:
+        for r in schede:
+            for raw in r[campo] or []:
+                url = (raw or "").strip()
+                if not url:
+                    continue
+                if campo == "siti":
+                    host = dominio(url)
+                    if not any(host == d or host.endswith("." + d) for d in RETI):
+                        continue
+                profili.setdefault(url, {"url": url, "fonte": fonte, "id": r["id"]})
+    return {"versione": versione, "profili": list(profili.values())}
+
+
 def sito(url, nome):
     """(indirizzo del sito, è di una catena o di un portale) oppure None."""
     d = dominio(url)
@@ -72,6 +94,7 @@ def comune(r, confini):
 
 def leggi():
     DATI.mkdir(exist_ok=True)
+    rilascio = DATI / "places.release"
     db = duckdb.connect()
     ovest, sud, est, nord = RIQUADRO.split(",")
     for tipo, file in (("theme=places/type=place", "places"), ("theme=divisions/type=division_area", "areas")):
@@ -80,8 +103,11 @@ def leggi():
             ultima = db.execute(f"select max(split_part(file, '/', 5)) from glob('s3://overturemaps-us-west-2/release/*/{tipo}/*')").fetchone()[0]
             db.execute(f"""copy (select * from read_parquet('s3://overturemaps-us-west-2/release/{ultima}/{tipo}/*')
                 where bbox.xmin <= {est} and bbox.xmax >= {ovest} and bbox.ymin <= {nord} and bbox.ymax >= {sud}) to ? (format parquet)""", [str(DATI / f"{file}.parquet")])
+            if file == "places":
+                rilascio.write_text(ultima, encoding="utf-8")
+    versione = rilascio.read_text(encoding="utf-8").strip() if rilascio.exists() else None
     confini = {c: shapely.from_wkb(bytes(db.execute("select geometry from read_parquet(?) where names.primary = ? and subtype = 'locality'", [str(DATI / "areas.parquet"), c]).fetchone()[0])) for c in COMUNI}
-    righe = db.execute("""select id, geometry, names.primary nome, websites siti, phones telefoni, emails, confidence affidabilita, operating_status stato,
+    righe = db.execute("""select id, geometry, names.primary nome, websites siti, socials, phones telefoni, emails, confidence affidabilita, operating_status stato,
         taxonomy.hierarchy gerarchia, addresses[1].freeform indirizzo, addresses[1].locality paese, brand.names.primary marchio, sources[1].dataset fonte from read_parquet(?)""", [str(DATI / "places.parquet")])
     colonne = [c[0] for c in righe.description]
     gruppi = collections.defaultdict(list)
@@ -105,6 +131,7 @@ def leggi():
         indirizzo_sito = next((s for r in schede for w in r["siti"] or [] if (s := sito(w, prima["nome"]))), (None, False))
         fisso, mobile = telefoni([t for r in schede for t in r["telefoni"] or []])
         yield {"id": prima["id"], "nome": prima["nome"].strip(), "comune": prima["comune"], "settore": settore, "categoria": categoria,
+               "social_overture": profili_social(schede, versione),
                "indirizzo": next((i for r in schede if (i := (r["indirizzo"] or "").strip(" ,"))), None), "telefono": fisso, "cellulare": mobile,
                "email": next((e.strip().lower() for r in schede for e in r["emails"] or [] if re.fullmatch(r"[\w.+-]+@[\w-]+(\.[\w-]+)+", e.strip()) and not PORTALI.search(e.split("@")[1].strip().lower())), None),
                "sito": indirizzo_sito[0], "catena": indirizzo_sito[1] or any(r["marchio"] for r in schede),
@@ -132,7 +159,15 @@ if __name__ == "__main__":
     print(len(righe), "attività;", sum(bool(r["sito"]) for r in righe), "con sito;", sum(r["catena"] for r in righe), "di catene o portali;", sum(bool(r["cellulare"]) for r in righe), "con cellulare;", sum(bool(r["email"]) for r in righe), "con email")
     for campo in ("comune", "settore"):
         print(*(f"{n:5} {nome}" for nome, n in collections.Counter(r[campo] for r in righe).most_common()), sep="\n")
-    if "--carica" in sys.argv:
+    print(sum(bool(r["social_overture"]["profili"]) for r in righe), "attività con profili social da Overture")
+    if "--solo-social" in sys.argv:
+        for i in range(0, len(righe), 400):
+            blocco = [{c: r[c] for c in ("id", "comune", "social_overture")} for r in righe[i:i + 400]]
+            sql("""update dataforseo.attivita a set social_overture = s.social_overture
+                   from jsonb_to_recordset(:dati) as s(id text, comune text, social_overture jsonb)
+                   where a.id = s.id and a.comune = s.comune and a.social_overture is distinct from s.social_overture""", blocco)
+            print("controllate", i + len(blocco))
+    elif "--carica" in sys.argv:
         campi = [c for c in righe[0] if c != "id"]
         for i in range(0, len(righe), 700):
             sql("insert into dataforseo.attivita select * from jsonb_populate_recordset(null::dataforseo.attivita, :dati) on conflict (id) do update set "
